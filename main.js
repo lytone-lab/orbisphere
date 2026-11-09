@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -8,7 +8,7 @@ import { ScreenMotionController } from './orbi-screen-motion.js';
 import { EyeExpressionController } from './orbi-eye-expression.js';
 
 // ==========================================
-// ⚙️ CONFIGURATION
+// âš™ï¸ CONFIGURATION
 const SNAPPINESS = 15; 
 const RETURN_SPEED = 3;
 
@@ -284,7 +284,7 @@ function createUpperLidMask(eyeX, eyeY) {
             positions[offset + 4] = boundary;
             positions[offset + 5] = 0;
 
-            // The original gradient plane is 35 × 35. These UVs sample the
+            // The original gradient plane is 35 Ã— 35. These UVs sample the
             // same texture coordinates after the facial-feature scale is applied.
             const u = 0.5 + (ORBI_FACE_SCALE * (eyeX + x)) / 35;
             const topV = 0.5 + (ORBI_FACE_SCALE * (eyeY + top)) / 35;
@@ -322,71 +322,245 @@ const blueMat = new THREE.MeshBasicMaterial({ color: 0xF2F2F2, depthTest: false 
 const navyMat = new THREE.MeshBasicMaterial({ color: 0x0A1128, depthTest: false });
 const whiteMat = new THREE.MeshBasicMaterial({ color: 0xE0E0E0, depthTest: false });
 
+const happyBlackMat = new THREE.MeshBasicMaterial({
+    color: 0x000000,
+    depthTest: false,
+    depthWrite: false
+});
+
+const happyYellowMat = new THREE.MeshBasicMaterial({
+    color: 0xFFD700,
+    depthTest: false,
+    depthWrite: false
+});
+
+function createHappyUpperArc() {
+    const group = new THREE.Group();
+
+    // The centerline sits on the sclera contour.
+    // Tube radius makes the brow overlap the sclera and extend slightly
+    // onto the yellow face, matching the physical reference.
+    const centerlineRadius = 1.42;
+    const browThickness = 0.30;
+    const segments = 48;
+    const points = [];
+
+    for (let i = 0; i <= segments; i += 1) {
+        const angle = Math.PI - Math.PI * (i / segments);
+
+        points.push(
+            new THREE.Vector3(
+                Math.cos(angle) * centerlineRadius,
+                Math.sin(angle) * centerlineRadius,
+                0
+            )
+        );
+    }
+
+    const curve = new THREE.CatmullRomCurve3(points);
+
+    const browTube = new THREE.Mesh(
+        new THREE.TubeGeometry(
+            curve,
+            segments,
+            browThickness / 2,
+            16,
+            false
+        ),
+        happyBlackMat
+    );
+
+    browTube.renderOrder = 7;
+    browTube.frustumCulled = false;
+
+    // Rounded ends with a subtle bulge.
+    const capGeometry = new THREE.SphereGeometry(
+        browThickness / 2,
+        24,
+        24
+    );
+
+    const leftCap = new THREE.Mesh(capGeometry, happyBlackMat);
+    const rightCap = new THREE.Mesh(capGeometry, happyBlackMat);
+
+    leftCap.position.copy(points[0]);
+    rightCap.position.copy(points[points.length - 1]);
+
+    leftCap.scale.setScalar(1.08);
+    rightCap.scale.setScalar(1.08);
+
+    leftCap.renderOrder = 7;
+    rightCap.renderOrder = 7;
+    leftCap.frustumCulled = false;
+    rightCap.frustumCulled = false;
+
+    group.add(browTube, leftCap, rightCap);
+
+    return group;
+}
+
+function createHappyCheek() {
+    const shape = new THREE.Shape();
+    const outerRadius = 0.58;
+    const innerRadius = 0.40;
+    const innerOffset = 0.20;
+    const start = -1.12;
+    const end = 1.12;
+    const segments = 32;
+
+    for (let i = 0; i <= segments; i += 1) {
+        const angle = THREE.MathUtils.lerp(start, end, i / segments);
+        const x = Math.cos(angle) * outerRadius;
+        const y = Math.sin(angle) * outerRadius;
+        if (i === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+    }
+
+    for (let i = segments; i >= 0; i -= 1) {
+        const angle = THREE.MathUtils.lerp(start, end, i / segments);
+        const x = innerOffset + Math.cos(angle) * innerRadius;
+        const y = Math.sin(angle) * innerRadius;
+        shape.lineTo(x, y);
+    }
+
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape);
+}
+
 function createEye(xPos, yPos, index) {
     const eyeGroup = new THREE.Group();
-    eyeGroup.position.set(xPos, yPos, 1); 
+    eyeGroup.position.set(xPos, yPos, 1);
 
-    // Sclera
-    const normalGeo = new THREE.CircleGeometry(1.3, 64); 
-    const normalEye = new THREE.Mesh(normalGeo, blueMat);
+    // Normal eye.
+    const normalEye = new THREE.Mesh(
+        new THREE.CircleGeometry(1.3, 64),
+        blueMat
+    );
     normalEye.renderOrder = 1;
     eyeGroup.add(normalEye);
 
-    // Happy Eye
-    const happyGeo = new THREE.TorusGeometry(0.9, 0.25, 16, 32, Math.PI);
-    const happyEye = new THREE.Mesh(happyGeo, navyMat);
-    happyEye.position.y = -0.2; 
-    happyEye.renderOrder = 1;
-    eyeGroup.add(happyEye);
-
-    // Pupils
     const pupilGroup = new THREE.Group();
-    const pupilGeo = new THREE.CircleGeometry(0.65, 64); 
-    const pupil = new THREE.Mesh(pupilGeo, navyMat);
+    const pupil = new THREE.Mesh(
+        new THREE.CircleGeometry(0.65, 64),
+        navyMat
+    );
     pupil.renderOrder = 2;
     pupilGroup.add(pupil);
     eyeGroup.add(pupilGroup);
-    
-    // Dynamic Highlights
+
+    // Normal-expression highlights.
     const highlightGroup = new THREE.Group();
-    const hlGeo = new THREE.CircleGeometry(0.2, 32);
-    const highlight = new THREE.Mesh(hlGeo, whiteMat);
-    highlight.position.set(-0.2, 0.2, 0.01); 
-    highlightGroup.add(highlight);
-    const hl2Geo = new THREE.CircleGeometry(0.1, 32);
-    const highlight2 = new THREE.Mesh(hl2Geo, whiteMat);
-    highlight2.position.set(0.2, -0.1, 0.01); 
-    highlightGroup.add(highlight2);
-    highlightGroup.visible = false; 
+    const normalHighlightLarge = new THREE.Mesh(
+        new THREE.CircleGeometry(0.20, 32),
+        whiteMat
+    );
+    normalHighlightLarge.position.set(-0.20, 0.20, 0.02);
+    const normalHighlightSmall = new THREE.Mesh(
+        new THREE.CircleGeometry(0.10, 32),
+        whiteMat
+    );
+    normalHighlightSmall.position.set(0.20, -0.10, 0.02);
+    highlightGroup.add(normalHighlightLarge, normalHighlightSmall);
+    highlightGroup.visible = false;
     pupilGroup.add(highlightGroup);
 
-    // --- ROUNDED EYEBROWS (Longer outer edges) ---
-    // Increased total width to 3.4. 
-    const browGeo = createPillShape(BROW_LENGTH, BROW_THICKNESS); 
-    const browMesh = new THREE.Mesh(browGeo, navyMat);
-    
-    // Shift outward slightly to make the outer side stretch further
-    const outerShift = (index === 0 ? -1 : 1) * (BROW_OUTER_END - BROW_LENGTH / 2);
-    browMesh.position.set(outerShift, 1.25, 0.05); 
+    // Standard eyebrow. It is hidden in Happy.
+    const browMesh = new THREE.Mesh(
+        createPillShape(BROW_LENGTH, BROW_THICKNESS),
+        navyMat
+    );
+    const outerShift =
+        (index === 0 ? -1 : 1) *
+        (BROW_OUTER_END - BROW_LENGTH / 2);
+    browMesh.position.set(outerShift, 1.25, 0.05);
     browMesh.renderOrder = 4;
     eyeGroup.add(browMesh);
 
     const upperLid = createUpperLidMask(xPos, yPos);
     eyeGroup.add(upperLid.mesh);
 
-    eyeData.push({ 
-        group: eyeGroup, 
-        normalEye, 
-        happyEye, 
-        pupilGroup, 
+    // Dedicated Happy group. Every feature is independently layered.
+    const happyGroup = new THREE.Group();
+    happyGroup.visible = false;
+
+    const happySclera = new THREE.Mesh(
+        new THREE.CircleGeometry(1.42, 64),
+        blueMat
+    );
+    happySclera.position.z = 0.01;
+    happySclera.renderOrder = 5;
+
+    const happyPupil = new THREE.Mesh(
+        new THREE.CircleGeometry(0.96, 64),
+        happyBlackMat
+    );
+    happyPupil.position.set(0, -0.08, 0.04);
+    happyPupil.renderOrder = 6;
+
+    // Three separate white circles, all in front of the black pupil.
+    const sparkleGroup = new THREE.Group();
+    sparkleGroup.position.set(0, -0.08, 0.10);
+
+    const largeSparkle = new THREE.Mesh(
+        new THREE.CircleGeometry(0.23, 40),
+        whiteMat
+    );
+    largeSparkle.position.set(-0.29, -0.16, 0);
+
+    const upperSparkle = new THREE.Mesh(
+        new THREE.CircleGeometry(0.115, 32),
+        whiteMat
+    );
+    upperSparkle.position.set(-0.07, 0.27, 0);
+
+    const rightSparkle = new THREE.Mesh(
+        new THREE.CircleGeometry(0.09, 32),
+        whiteMat
+    );
+    rightSparkle.position.set(0.19, 0.15, 0);
+
+    [largeSparkle, upperSparkle, rightSparkle].forEach(mesh => {
+        mesh.renderOrder = 8;
+        mesh.frustumCulled = false;
+    });
+    sparkleGroup.add(largeSparkle, upperSparkle, rightSparkle);
+
+    // Black upper eyelid arc. It replaces, rather than supplements, the brow.
+    const happyUpperArc = createHappyUpperArc();
+    happyUpperArc.position.z = 0.12;
+
+    // Face-yellow crescent on the outer side of each eye.
+    const happyCheek = new THREE.Mesh(
+        createHappyCheek(),
+        happyYellowMat
+    );
+    happyCheek.position.set(index === 0 ? -1.13 : 1.13, -0.03, 0.16);
+    happyCheek.rotation.z = index === 0 ? 0.28 : -0.28;
+    happyCheek.scale.x = index === 0 ? 1 : -1;
+    happyCheek.renderOrder = 9;
+    happyCheek.frustumCulled = false;
+
+    happyGroup.add(
+        happySclera,
+        happyPupil,
+        sparkleGroup,
+        happyUpperArc,
+        happyCheek
+    );
+    eyeGroup.add(happyGroup);
+
+    eyeData.push({
+        group: eyeGroup,
+        normalEye,
+        pupilGroup,
         brow: browMesh,
         highlights: highlightGroup,
-        upperLid
+        upperLid,
+        happyGroup
     });
 
     return eyeGroup;
 }
-
 const leftEye = createEye(-2.1, 1.8, 0);
 const rightEye = createEye(2.1, 1.8, 1);
 facialFeaturesGroup.add(leftEye);
@@ -403,7 +577,7 @@ const mouthGroup = new THREE.Group();
 mouthGroup.position.set(0, -1.2, 1); 
 
 const neutralMesh = createSmile(1.0, -0.3, 0.15, navyMat); 
-const happyMesh = createSmile(2.0, -0.6, 0.25, navyMat);
+const happyMesh = createSmile(1.75, -0.38, 0.22, happyBlackMat);
 const sadMesh = createSmile(2.0, 0.6, 0.25, navyMat); 
 const surprisedMesh = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.2, 16, 32), navyMat);
 const pityMesh = new THREE.Mesh(new THREE.CircleGeometry(0.25, 32), navyMat);
@@ -473,10 +647,10 @@ function syncEyeStyle(side) {
 
     data.normalEye.visible = !isHappy;
     data.pupilGroup.visible = !isHappy;
-    data.happyEye.visible = isHappy;
+    data.brow.visible = !isHappy;
     data.upperLid.mesh.visible = !isHappy;
+    data.happyGroup.visible = isHappy;
 }
-
 function setExpression(name) {
     if (!EXPRESSIONS[name]) return;
 
@@ -797,3 +971,7 @@ window.addEventListener('resize', () => {
 });
 
 animate();
+
+
+
+
