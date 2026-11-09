@@ -363,11 +363,14 @@ const happyBlackMat = new THREE.MeshBasicMaterial({
 });
 
 const happyYellowMat = new THREE.MeshBasicMaterial({
-    color: HAPPY_CHEEK_COLOR,
+    // Reuse the exact radial-gradient texture from the face background.
+    map: faceMaterial.map,
+    color: 0xFFFFFF,
     transparent: true,
     opacity: HAPPY_CHEEK_OPACITY,
     depthTest: false,
-    depthWrite: false
+    depthWrite: false,
+    side: THREE.DoubleSide
 });
 
 function createHappyUpperArc() {
@@ -554,6 +557,33 @@ function createEye(xPos, yPos, index) {
     happyCheek.rotation.z = index === 0 ? HAPPY_CHEEK_ANGLE : -HAPPY_CHEEK_ANGLE;
     happyCheek.scale.set(HAPPY_CHEEK_WIDTH, HAPPY_CHEEK_HEIGHT, 1);
     happyCheek.scale.x = index === 0 ? 1 : -1;
+    // Map the cheek to the same face-gradient coordinates.
+    // This removes the visible flat oval color boundary.
+    happyCheek.updateMatrix();
+
+    const cheekPositions =
+        happyCheek.geometry.getAttribute('position');
+
+    const cheekUvs =
+        happyCheek.geometry.getAttribute('uv');
+
+    const cheekPoint = new THREE.Vector3();
+
+    for (let vertex = 0; vertex < cheekPositions.count; vertex += 1) {
+        cheekPoint.fromBufferAttribute(cheekPositions, vertex);
+        cheekPoint.applyMatrix4(happyCheek.matrix);
+
+        const faceX = xPos + cheekPoint.x;
+        const faceY = yPos + cheekPoint.y;
+
+        cheekUvs.setXY(
+            vertex,
+            0.5 + (ORBI_FACE_SCALE * faceX) / 35,
+            0.5 + (ORBI_FACE_SCALE * faceY) / 35
+        );
+    }
+
+    cheekUvs.needsUpdate = true;
     happyCheek.renderOrder = 9;
     happyCheek.frustumCulled = false;
 
@@ -989,6 +1019,7 @@ window.addEventListener('resize', () => {
 });
 
 animate();
+
 
 
 
