@@ -15,6 +15,40 @@ const RETURN_SPEED = 3;
 // ORBI FACE SIZE - 1.06 means 6% larger facial features. Adjust as needed.
 const ORBI_FACE_SCALE = 1.2;
 
+    
+// ==========================================================
+// HAPPY CHEEK TUNING
+// Change these values and reload with Ctrl+F5.
+//
+// Position:
+//   X controls how far the cover sits toward the outer eye.
+//   Y controls the vertical position. More negative = lower.
+//   GAP is a convenient visual reference for the brow-to-cheek
+//   spacing. The actual position is controlled directly by Y.
+//
+// Shape:
+//   WIDTH and HEIGHT create the slanting oval.
+//   ANGLE is mirrored automatically for the left and right eyes.
+//
+// Blending:
+//   COLOR should match the face skin.
+//   OPACITY controls how strongly the cover masks the eye.
+//   1.0 = solid cover; lower values blend with the eye underneath.
+// ==========================================================
+const HAPPY_CHEEK_X = 0.81;
+const HAPPY_CHEEK_Y = -1.43;
+const HAPPY_CHEEK_Z = 0.18;
+
+const HAPPY_CHEEK_GAP = 2.85; // reference value for brow-to-cheek spacing
+
+const HAPPY_CHEEK_RADIUS = 0.62;
+const HAPPY_CHEEK_WIDTH = 1.81;
+const HAPPY_CHEEK_HEIGHT = 1.18;
+const HAPPY_CHEEK_ANGLE = 0.76;
+
+const HAPPY_CHEEK_COLOR = 0xFFD700;
+const HAPPY_CHEEK_OPACITY = 1.0;
+
 // Smooth blink timings copied from the tested Blink Lab.
 const BLINK_CLOSE_MS = 115;
 const BLINK_CLOSED_HOLD_MS = 45;
@@ -329,7 +363,9 @@ const happyBlackMat = new THREE.MeshBasicMaterial({
 });
 
 const happyYellowMat = new THREE.MeshBasicMaterial({
-    color: 0xFFD700,
+    color: HAPPY_CHEEK_COLOR,
+    transparent: true,
+    opacity: HAPPY_CHEEK_OPACITY,
     depthTest: false,
     depthWrite: false
 });
@@ -400,33 +436,13 @@ function createHappyUpperArc() {
 }
 
 function createHappyCheek() {
-    const shape = new THREE.Shape();
-    const outerRadius = 0.58;
-    const innerRadius = 0.40;
-    const innerOffset = 0.20;
-    const start = -1.12;
-    const end = 1.12;
-    const segments = 32;
-
-    for (let i = 0; i <= segments; i += 1) {
-        const angle = THREE.MathUtils.lerp(start, end, i / segments);
-        const x = Math.cos(angle) * outerRadius;
-        const y = Math.sin(angle) * outerRadius;
-        if (i === 0) shape.moveTo(x, y);
-        else shape.lineTo(x, y);
-    }
-
-    for (let i = segments; i >= 0; i -= 1) {
-        const angle = THREE.MathUtils.lerp(start, end, i / segments);
-        const x = innerOffset + Math.cos(angle) * innerRadius;
-        const y = Math.sin(angle) * innerRadius;
-        shape.lineTo(x, y);
-    }
-
-    shape.closePath();
-    return new THREE.ShapeGeometry(shape);
+    // A circle becomes a clean slanted oval through scale and rotation.
+    // The final position and angle are applied per eye below.
+    return new THREE.CircleGeometry(
+        HAPPY_CHEEK_RADIUS,
+        64
+    );
 }
-
 function createEye(xPos, yPos, index) {
     const eyeGroup = new THREE.Group();
     eyeGroup.position.set(xPos, yPos, 1);
@@ -531,11 +547,12 @@ function createEye(xPos, yPos, index) {
 
     // Face-yellow crescent on the outer side of each eye.
     const happyCheek = new THREE.Mesh(
-        createHappyCheek(),
+        new THREE.CircleGeometry(0.60, 48),
         happyYellowMat
     );
-    happyCheek.position.set(index === 0 ? -1.13 : 1.13, -0.03, 0.16);
-    happyCheek.rotation.z = index === 0 ? 0.28 : -0.28;
+    happyCheek.position.set(index === 0 ? -HAPPY_CHEEK_X : HAPPY_CHEEK_X, HAPPY_CHEEK_Y, HAPPY_CHEEK_Z);
+    happyCheek.rotation.z = index === 0 ? HAPPY_CHEEK_ANGLE : -HAPPY_CHEEK_ANGLE;
+    happyCheek.scale.set(HAPPY_CHEEK_WIDTH, HAPPY_CHEEK_HEIGHT, 1);
     happyCheek.scale.x = index === 0 ? 1 : -1;
     happyCheek.renderOrder = 9;
     happyCheek.frustumCulled = false;
@@ -555,8 +572,8 @@ function createEye(xPos, yPos, index) {
         pupilGroup,
         brow: browMesh,
         highlights: highlightGroup,
-        upperLid,
-        happyGroup
+        upperLid,        happyGroup,
+        happyCheek
     });
 
     return eyeGroup;
@@ -705,7 +722,8 @@ function setExpression(name) {
 
 window.addEventListener('keydown', (event) => {
     if (event.key === '1') setExpression('neutral');
-    if (event.key === '2') setExpression('happy');
+
+if (event.key === '2') setExpression('happy');
     if (event.key === '3') setExpression('surprised');
     if (event.key === '4') setExpression('sad');
     if (event.key === '5') setExpression('pity');
@@ -971,6 +989,13 @@ window.addEventListener('resize', () => {
 });
 
 animate();
+
+
+
+
+
+
+
 
 
 
