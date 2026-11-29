@@ -1,4 +1,4 @@
-﻿// Independent per-eye expression controller for Orbi.
+// Independent per-eye expression controller for Orbi.
 // This module creates no geometry, materials, colours or renderers.
 
 const SIDES = ['left', 'right'];
@@ -8,7 +8,17 @@ const NUMERIC_FIELDS = [
     'browY',
     'browRotation',
     'pupilX',
-    'pupilY'
+    'pupilY',
+    'bigEye',
+    'cheek',
+    'dots',
+    'stars',
+    'hilite',
+    'lowerClosure',
+    'upperCurve',
+    'lowerCurve',
+    'bulge',
+    'lens'
 ];
 
 const ALLOWED_FIELDS = new Set([
@@ -23,6 +33,16 @@ function createEyeState() {
         browRotation: 0,
         pupilX: 0,
         pupilY: 0,
+        bigEye: 0,
+        cheek: 0,
+        dots: 0,
+        stars: 0,
+        hilite: 0,
+        lowerClosure: 0,
+        upperCurve: 0,
+        lowerCurve: 0,
+        bulge: 0,
+        lens: 0,
         eyeStyle: 'normal'
     };
 }
@@ -114,6 +134,14 @@ export class EyeExpressionController {
         this.setEyeTarget('right', right);
 
         return this.getTargets();
+    }
+
+    // Lets a sequence ease the eyes more slowly, then restore the normal speed.
+    setSmoothness(value) {
+        if (!Number.isFinite(value) || value <= 0) {
+            throw new RangeError('Eye expression smoothness must be positive.');
+        }
+        this.smoothness = value;
     }
 
     update(delta) {

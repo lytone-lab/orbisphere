@@ -1,0 +1,16 @@
+# Patch backups made by the patch scripts
+*.bak
+*.bak-*
+
+# Patch scripts
+patch.ps1
+
+# Dumps and diagnostics
+orbisphere-diagnostic.txt
+orbisphere-dump-*.txt
+orbisphere-source-dump.txt
+
+# Dropped or stray files kept on disk but not part of the project
+orbi-visor.js.off
+/yawnLook
+/{
