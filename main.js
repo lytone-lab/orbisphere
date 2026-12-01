@@ -7,6 +7,15 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ScreenMotionController } from './orbi-screen-motion.js';
 import { EyeExpressionController } from './orbi-eye-expression.js';
 
+// Keyboard guard (Patch K1): the test keys only react to a plain key press. A press with Ctrl, Alt or Cmd held (Ctrl+C, Ctrl+S, Ctrl+0 page zoom, Ctrl+1 to 9 tab switching)
+// and a key that is held down and repeating are stopped here, before any other key handler on the page sees them. The browser still does its own shortcut.
+// AltGr (used to type [ and ] on some keyboards) is let through. Set KEYS_IGNORE_REPEAT to false to let a held key repeat again.
+const KEYS_IGNORE_REPEAT = true;
+window.addEventListener('keydown', (event) => {
+    if (event.getModifierState && event.getModifierState('AltGraph')) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || (KEYS_IGNORE_REPEAT && event.repeat)) event.stopImmediatePropagation();
+}, true);
+
 // ==========================================
 // Ã¢Å¡â„¢Ã¯Â¸Â CONFIGURATION
 const SNAPPINESS = 15; 
@@ -279,8 +288,15 @@ function pickBlinkDelay() {
     const range = currentTarget.blinkDelay || [4000, 8000];
     return range[0] + Math.random() * (range[1] - range[0]);
 }
+// While the glasses cover the eyes (Patch G2) the face does not blink, and the brows stay up above the frame instead of dropping with the lids. The numbers come from orbi-extras.js.
+function glassesCover() {
+    return (window.orbiShades && window.orbiShades.cover) ? window.orbiShades.cover() : 0;
+}
+function glassesBrowLift() {
+    return (window.orbiShades && window.orbiShades.browLift) ? window.orbiShades.browLift() : 0;
+}
 function blinkAllowed(now) {
-    return !currentTarget.noBlink && !sequenceRunning && now >= blinkLockUntil;
+    return !currentTarget.noBlink && !sequenceRunning && now >= blinkLockUntil && glassesCover() < 0.2;
 }
 
 // Brow slide: how far both brows move outward (away from each other), in face units. 0 = original spot.
@@ -622,10 +638,19 @@ function createUpperLidMask(eyeX, eyeY) {
 // LENS_LOWER_BLINK_SHARE is how much the lower lid joins a blink in lens mode.
 const LENS_ROUND = 1.2;
 const LENS_WIDTH = 0.95;
+// Tip blend (Patch W1): while a face switches between a lens eye (every face except Unamused and the flat Curious eye) and a half-circle eye, the half-circle shape is squeezed in from the sides
+// by the same share as the lens value, so both shapes always end at the same tips. Before this the half-circle kept the full width of the eye the moment the lens value left 1, which left a flat strip of opening
+// and a thin white sliver at the eye tips. TIP_BLEND 1 is on, 0 gives nearly the old behaviour. The resting looks of every face are the same either way.
+const LENS_TIP_BLEND = 1;
 const LENS_LOWER_BLINK_SHARE = 0.05;
 // Lid masks reach this far past the eye circle (face units) so no hairline of the white eye shows at the left and right tips. They use the face gradient, so the extra area is invisible.
 const LID_EDGE_OVERSHOOT = 0.08;
 const apertureEdge = { u: 0, l: 0 };
+// Hairline guard (Patch H1): where the upper and the lower lid cover meet (the tips of the eye, a closed eye) they overlap a little instead of touching edge to edge,
+// so no thin white line of the eye can show between them, and an opening thinner than about 4 pixels closes completely.
+// SEAM_OVERLAP is how far each cover reaches past the meeting line (face units, 0 switches the guard off). SEAM_FADE is how wide an opening must be before the overlap is gone (bigger hides thicker slivers but also shaves the eye tips a little more).
+const LID_SEAM_OVERLAP = 0.03;
+const LID_SEAM_FADE = 0.14;
 // Finds the upper edge (out.u) and the lower edge (out.l) of the eye opening at column x. pu and pl are how far the upper and lower lids have closed, 0 to 1.
 function eyeApertureEdges(x, radius, pu, pl, tilt, cu, cl, lens, out) {
     const s = x / radius;
@@ -652,8 +677,21 @@ function eyeApertureEdges(x, radius, pu, pl, tilt, cu, cl, lens, out) {
         }
         const lensU = c + b * g + (cu * bow + tilt * k5 * x * g) * bn;
         const lensL = c - b * g - cl * bow * bn;
-        yU = THREE.MathUtils.lerp(yU, lensU, lens);
-        yL = THREE.MathUtils.lerp(yL, lensL, lens);
+        const reachNow = THREE.MathUtils.lerp(radius, a, lens * LENS_TIP_BLEND);
+        const xd = x * radius / Math.max(0.05, reachNow);
+        const sd = xd / radius;
+        const hd = Math.sqrt(Math.max(0, radius * radius - xd * xd));
+        let dU = THREE.MathUtils.lerp(radius + 0.09, -radius, pu) + (0.06 - cu) * sd * sd + tilt * k5 * xd;
+        let dL = THREE.MathUtils.lerp(-radius - 0.09, radius, pl) + cl * sd * sd;
+        dU = THREE.MathUtils.clamp(dU, -hd, hd);
+        dL = THREE.MathUtils.clamp(dL, -hd, hd);
+        if (dU < dL) {
+            const dm = (dU + dL) / 2;
+            dU = dm;
+            dL = dm;
+        }
+        yU = THREE.MathUtils.lerp(dU, lensU, lens);
+        yL = THREE.MathUtils.lerp(dL, lensL, lens);
     }
     yU = THREE.MathUtils.clamp(yU, bottom, top);
     yL = THREE.MathUtils.clamp(yL, bottom, top);
@@ -662,8 +700,9 @@ function eyeApertureEdges(x, radius, pu, pl, tilt, cu, cl, lens, out) {
         yU = mid;
         yL = mid;
     }
-    out.u = yU;
-    out.l = yL;
+    const seam = LID_SEAM_OVERLAP * THREE.MathUtils.clamp(1 - (yU - yL) / LID_SEAM_FADE, 0, 1);
+    out.u = yU - seam;
+    out.l = yL + seam;
 }
 
 
@@ -1198,6 +1237,19 @@ let browLenExtra = 0;
 const BROW_BEND_SEGMENTS = 32;
 const BROW_BEND_CAP_STEPS = 16;
 const BROW_BEND_SMOOTHNESS = 8;
+// Square brows (Patch U1): Unamused keeps the same brow as every other face and only squares off its two ends, as an eased value, so the brow shape never swaps in one frame.
+// SQUARE_SMOOTHNESS is how fast the ends square off or round again (higher = quicker). LOCK_SPEED is how fast the part of the brow drop that belongs to a face own lid closure eases between faces (a blink still moves the brows at full speed).
+const BROW_SQUARE_SMOOTHNESS = 8;
+const BROW_LOCK_SPEED = 10;
+let browSquareCur = 0;
+let browSquareTarget = 0;
+// The lid closure the current face asks for, with the temporary sequence overrides applied. The brow drop in the animation loop uses it.
+function browTargetLid(side) {
+    const own = currentTarget[side] || {};
+    const seq = seqEye[side] || {};
+    if (seq.lidClosure !== undefined) return Number(seq.lidClosure) || 0;
+    return own.lidClosure !== undefined ? (Number(own.lidClosure) || 0) : 0;
+}
 const BROW_BEND_MAX_CURVE = Math.PI;
 const BROW_BEND_KEYS = ['curve', 'inner', 'innerMid', 'mid', 'outerMid', 'outer', 'thick'];
 // Big-eye brows (Pleading, Happy, Surprised) arch as the eye grows. This is the point of the growth (0 to 1, same scale as GROW_EYE_START) where the arch starts. The final roundness is still BIG_EYE_BROW_CURVE. Higher = the brow stays flat for longer.
@@ -1306,8 +1358,9 @@ function rebuildSegBrow(index, extraCurve = 0) {
         arr[o + 2] = 0;
         for (let k = 1; k < M; k += 1) {
             const phi = Math.PI * k / M;
-            const cs = Math.cos(phi) * r;
-            const sn = Math.sin(phi) * r * dir;
+            const squareFix = 1 + browSquareCur * (1 / Math.max(Math.abs(Math.cos(phi)), Math.abs(Math.sin(phi))) - 1);
+            const cs = Math.cos(phi) * r * squareFix;
+            const sn = Math.sin(phi) * r * dir * squareFix;
             o = (base + k) * 3;
             arr[o] = px[i] + nx * cs + tx[i] * sn;
             arr[o + 1] = py[i] + ny * cs + ty[i] * sn;
@@ -1327,7 +1380,7 @@ function updateSegBrow(index, delta) {
         s.cur[k] = v;
     });
     const extra = BIG_EYE_BROW_CURVE * growWindow(growCurrent, BROW_CURVE_GROW_START, 1);
-    const sig = BROW_BEND_KEYS.map((k) => s.cur[k]).join(',') + '|' + extra.toFixed(4) + '|' + browLenExtra.toFixed(3);
+    const sig = BROW_BEND_KEYS.map((k) => s.cur[k]).join(',') + '|' + extra.toFixed(4) + '|' + browLenExtra.toFixed(3) + '|' + browSquareCur.toFixed(3);
     if (sig === s.sig) return;
     s.sig = sig;
     rebuildSegBrow(index, extra);
@@ -2452,9 +2505,10 @@ function setExpressionNow(name) {
     yawnOpenTarget = currentTarget.mouthOpen || 0;
     tearsTarget = currentTarget.tears ? 1 : 0;
     zTarget = currentTarget.sleepZ ? 1 : 0;
+    browSquareTarget = currentTarget.squareBrows ? 1 : 0;
     eyeData.forEach(data => {
         if (!data.roundBrowGeometry) data.roundBrowGeometry = data.brow.geometry;
-        data.brow.geometry = currentTarget.archBrows ? archBrowGeometries[eyeData.indexOf(data)] : (currentTarget.squareBrows ? squareBrowGeometry : data.roundBrowGeometry);
+        data.brow.geometry = currentTarget.archBrows ? archBrowGeometries[eyeData.indexOf(data)] : data.roundBrowGeometry;
     });
 }
 
@@ -3024,6 +3078,8 @@ function animate() {
     sparkPinchStarCur = THREE.MathUtils.damp(sparkPinchStarCur, (currentTarget.starPinch !== undefined) ? currentTarget.starPinch : PLEADING_STAR_PINCH, 5, delta);
     joyCur = THREE.MathUtils.damp(joyCur, currentTarget.joyLevel || 0, JOY_EASE_SPEED, delta);
     browLenExtra = joyCur * EXCITED_BROW_LONG;
+    browSquareCur = THREE.MathUtils.damp(browSquareCur, browSquareTarget, BROW_SQUARE_SMOOTHNESS, delta);
+    if (Math.abs(browSquareCur - browSquareTarget) < 0.002) browSquareCur = browSquareTarget;
     eyeSpreadCur = joyCur * EXCITED_EYE_SPREAD;
     sparkSizeCur = 1 + joyCur * (EXCITED_SPARK_SIZE - 1);
 
@@ -3168,18 +3224,22 @@ function animate() {
         data.happyBall.position.y = -1.42 * (1 - happySquash);
 
         // Each eyebrow follows its own upper eyelid.
-        const lockBase = browLockCurrent * THREE.MathUtils.clamp(eyeState.lidClosure, 0, 1);
-        const browFollowInfluence = Math.max(0, (blinkInfluence - lockBase) / Math.max(0.0001, 1 - lockBase));
-        const browDrop =
-            browFollowInfluence *
-            BLINK_BROW_DROP_DISTANCE *
-            BLINK_BROW_FOLLOW;
+        const lidNow = THREE.MathUtils.clamp(eyeState.lidClosure, 0, 1);
+        const lockNow = THREE.MathUtils.clamp(browLockTarget, 0, 1);
+        const lockBase = lockNow * lidNow;
+        // The part of the drop that comes from the face own lid closure eases by itself, so a face change never makes the brows jump. The blink part is not eased, so a blink still moves the brows with the lid at full speed.
+        const targetLid = THREE.MathUtils.clamp(browTargetLid(side), 0, 1);
+        const baseGoal = targetLid * (1 - lockNow) / Math.max(0.0001, 1 - lockNow * targetLid);
+        data.browBase = (data.browBase === undefined) ? baseGoal : THREE.MathUtils.damp(data.browBase, baseGoal, BROW_LOCK_SPEED, delta);
+        const browFollowInfluence = Math.max(0, data.browBase + Math.max(0, blinkInfluence - lidNow) / Math.max(0.0001, 1 - lockBase));
+        const gCover = glassesCover();
+        const browDrop = browFollowInfluence * BLINK_BROW_DROP_DISTANCE * BLINK_BROW_FOLLOW * (1 - gCover);
 
         data.brow.position.x = (index === 0 ? -1 : 1) * (BROW_OUTER_END - BROW_LENGTH / 2 + (index === 0 ? browXCurrentL : browXCurrentR));
         updateSegBrow(index, delta);
 
         data.brow.position.y =
-            BLINK_BROW_BASE_Y + eyeState.browY + bigAmt * BIG_EYE_BROW_LIFT + joyCur * EXCITED_BROW_Y - browDrop;
+            BLINK_BROW_BASE_Y + eyeState.browY + bigAmt * BIG_EYE_BROW_LIFT + joyCur * EXCITED_BROW_Y - browDrop + glassesBrowLift();
 
         data.brow.rotation.z =
             eyeState.browRotation *
@@ -3306,6 +3366,8 @@ import('./orbi-weather.js').catch((e) => console.error('[Orbi] weather failed to
 // Hooks added for the brain (Patch B1). orbiState says which face is showing and whether a sequence or a face change is under way.
 // orbiGlance nudges both pupils by x and y (-1 to 1, x right, y up) on top of the face own look, and clear puts them back. Any face change also clears it.
 const ORBI_GLANCE_REACH = 0.4;
+// Hook for the extras (Patch G1): how bright the face is right now, from 0 to 1 (1 = normal). A face brighter than normal counts as 1, the same as for the eyes.
+window.orbiGlow = Object.freeze({ level: () => Math.min(glowCurrent, 1) });
 window.orbiState = Object.freeze({
     face: () => currentExpressionName,
     busy: () => sequenceRunning || !!pendingFace

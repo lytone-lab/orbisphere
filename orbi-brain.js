@@ -27,7 +27,8 @@ const BrainConfig = {
     embarrassedHoldMs: 3500,
     confusedHoldMs: 3200,
     shadesHoldMs: 3000,
-    shadesBragChance: 0.35
+    shadesBragChance: 0.35,
+    shadesStyleResetMs: 1500
 };
 
 let currentMood = 'calm';
@@ -119,6 +120,12 @@ function getTimeOfDay() {
     return 'day';
 }
 
+// True while the glasses cover the eyes (Patch G2). Then only a few gestures are allowed, because most faces look wrong behind glasses (the brows, the eyes and the sad or happy looks all clash with the frame).
+// Edit the list to allow more. Clicks get a smirk, and the Annoyed and Curious reactions are skipped.
+const GLASSES_GESTURES = ['idle', 'wander', 'smirk'];
+function glassesOn() {
+    return !!(window.orbiShades && window.orbiShades.cover && window.orbiShades.cover() > 0.2);
+}
 const awake = () => faceName() !== 'sleepy';
 const plainBrows = () => ['neutral', 'sad', 'pity', 'grumpy', 'judging'].indexOf(faceName()) >= 0;
 
@@ -168,6 +175,14 @@ const GESTURES = {
         repeatOk: true,
         gap: [800, 2500],
         run: async () => {
+            if (glassesOn()) {
+                // Behind glasses a click gets a smirk toward the click, not Happy or Surprised.
+                goFace('smirk', { side: lastClick.x < 0 ? 'left' : 'right', look: [lastClick.x, lastClick.y], drift: [lastClick.x * 0.5, lastClick.y * 0.5] });
+                await wait(BrainConfig.smirkHoldMs);
+                goFace('neutral');
+                await wait(500);
+                return;
+            }
             const face = Math.random() > 0.5 ? 'happy' : 'surprised';
             goFace(face, { drift: [lastClick.x * BrainConfig.clickLean, lastClick.y * BrainConfig.clickLean] });
             // Happy takes 1.6 seconds to grow and Surprised blinks in first, so each is held long enough to be seen before it relaxes.
@@ -283,6 +298,7 @@ const GESTURES = {
             // The sunglasses drop, he smirks toward a side and holds it, sometimes peeks over the glasses, then they lift off. They always come off, even if a click interrupts.
             const dir = Math.random() > 0.5 ? 1 : -1;
             const style = pickShadesStyle();
+            const styleBefore = window.orbiShades.style();
             console.log('[Orbi Brain] shades style: ' + style);
             try {
                 window.orbiShades.on(0, style);
@@ -295,6 +311,10 @@ const GESTURES = {
                 }
             } finally {
                 window.orbiShades.off();
+                // Once the glasses are gone, the key X goes back to the style that was active before. The wait lets the lift-off finish first.
+                setTimeout(() => {
+                    if (window.orbiShades.state() === 'off') window.orbiShades.style(styleBefore);
+                }, BrainConfig.shadesStyleResetMs);
             }
             goFace('neutral');
             await wait(800);
@@ -446,6 +466,7 @@ function pickFrom(pool) {
         const gesture = GESTURES[item[0]];
         if (!gesture) return false;
         if (gesture.when && !gesture.when()) return false;
+        if (glassesOn() && GLASSES_GESTURES.indexOf(item[0]) < 0) return false;
         if (item[0] === lastGesture && !gesture.repeatOk) return false;
         if (gesture.cooldown && now - (lastRunAt[item[0]] || 0) < gesture.cooldown) return false;
         return true;
@@ -558,7 +579,7 @@ window.addEventListener('mousemove', (event) => {
         currentMood = 'calm';
         if (isBusy && currentGestureName === 'goSleepy') interruptGesture();
         else if (!isBusy) executeGesture('wakeUp', { ignoreSequence: true });
-    } else if (idleBefore >= BrainConfig.curiousAfterIdleMs && !isBusy && awake()) {
+    } else if (idleBefore >= BrainConfig.curiousAfterIdleMs && !isBusy && awake() && !glassesOn()) {
         executeGesture('curiousMouse');
     }
 });
@@ -572,7 +593,7 @@ window.addEventListener('mousedown', (event) => {
     clickTimestamps = clickTimestamps.filter((t) => now - t < BrainConfig.clickWindowMs);
     if (currentMood === 'sleepy' || currentMood === 'bored') currentMood = 'calm';
 
-    if (clickTimestamps.length >= BrainConfig.annoyedClicks) {
+    if (clickTimestamps.length >= BrainConfig.annoyedClicks && !glassesOn()) {
         currentMood = 'annoyed';
         clickTimestamps = [];
         interruptGesture();

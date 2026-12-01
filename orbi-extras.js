@@ -28,6 +28,13 @@ const DROP_X = [3.9, -3.9];
 const DROP_TOP_Y = 3.0;
 const SHOW_SECONDS = 4;
 
+// How bright the face is right now, from 0 to 1 (1 = normal), read from main.js. Without that hook it stays 1.
+// The blush, the drops, the question mark and the sleep bubble multiply their colour by it, like the eyes do, so they dim with the face.
+function glowLevel() {
+    const g = window.orbiGlow ? window.orbiGlow.level() : 1;
+    return Number.isFinite(g) ? Math.max(0, Math.min(1, g)) : 1;
+}
+
 const features = window.orbiFacialFeaturesGroup;
 if (!features) {
     console.warn('[Orbi] extras: the face was not found, the extras are not available.');
@@ -146,6 +153,7 @@ if (!features) {
         if (dropGoal === 0 && dropAmount < 0.002) dropAmount = 0;
         const blushVisible = blushAmount > 0.01;
         blushMaterial.opacity = blushAmount * BLUSH_OPACITY;
+        blushMaterial.color.setScalar(glowLevel());
         blushMeshes.forEach((mesh) => { mesh.visible = blushVisible; });
         const dropsVisible = dropAmount > 0.01;
         const seconds = now / 1000;
@@ -162,6 +170,8 @@ if (!features) {
             d.group.scale.set(DROP_SIZE * 0.8 * grow, DROP_SIZE * grow, 1);
             d.material.opacity = alpha;
             d.highlightMaterial.opacity = alpha * 0.8;
+            d.material.color.setHex(DROP_COLOR).multiplyScalar(glowLevel());
+            d.highlightMaterial.color.setHex(0xdcecf8).multiplyScalar(glowLevel());
             d.group.visible = alpha > 0.01;
         });
     }
@@ -263,6 +273,7 @@ if (!qParent) {
         qMesh.rotation.z = Math.sin(seconds * 1.9) * QMARK_WOBBLE - qSide * 0.15;
         qMesh.scale.setScalar(Math.max(0.01, QMARK_SIZE * qEaseOutBack(pop)));
         qMaterial.opacity = qAmount;
+        qMaterial.color.setScalar(glowLevel());
     }
     requestAnimationFrame(qTick);
 
@@ -485,6 +496,7 @@ if (!bParent) {
         bMesh.scale.set(width, width, 1);
         bMesh.position.set(BBL_X + width * 0.5, BBL_Y + width * 0.35, 1.5);
         bMaterial.opacity = BBL_OPACITY * alpha * bAmount;
+        bMaterial.color.setScalar(glowLevel());
     }
     requestAnimationFrame(bTick);
 
@@ -525,25 +537,46 @@ const SHD_PEEK_DARK = 0.35;
 const SHD_GLOW = 0.9;
 const SHD_GLOW_RGB = '110, 190, 255';
 
+// GLASSES SIZE AND BROWS (Patch G2): SCALE makes the whole pair smaller or bigger (1 = the old size). LOWER sits them a little lower on the face (face units).
+// While the glasses are on, the brows stay up above the frame and do not drop with the lids, and the face does not blink. BROW_LIFT is how far the brows are raised (face units).
+// COVER_RANGE is how far from the on position (face units) the glasses still count as covering the eyes. main.js and the brain read this through orbiShades.cover().
+const SHD_SCALE = 0.85;
+const SHD_LOWER = 0.1;
+const SHD_BROW_LIFT = 0.45;
+const SHD_COVER_RANGE = 1.5;
+
+// SMART GLASSES SHAPE (Patch E7): each lens is an inverted trapezium. The outer side is straight and vertical, the inner side (next to the nose) slants so the lens is narrower at the bottom.
+// SMART_TAPER is how far the bottom of the inner side moves outward (picture pixels, 0 = vertical). SMART_TOP_ARCH and SMART_BOTTOM_ARCH bow the top and bottom edges outward (0 = flat).
+// SMART_TOP_R and SMART_BOTTOM_R are the corner roundness. SMART_BRIDGE_THICK is how thick the bar between the lenses is, and SMART_BRIDGE_SAG is how far its underside droops in the middle (negative arches it up).
+// BRIDGE_TOP_SHIFT moves the top of the bar against the top of the lens (negative = higher). GOO_BLUR and GOO_SHARP smooth the joins of the frame and the bridge (GOO_BLUR 0 switches the smoothing off, a bigger number gives rounder joins).
+const SHD_SMART_TAPER = 55;
+const SHD_SMART_TOP_ARCH = 16;
+const SHD_SMART_BOTTOM_ARCH = 16;
+const SHD_SMART_TOP_R = 50;
+const SHD_SMART_BOTTOM_R = 70;
+const SHD_SMART_BRIDGE_THICK = 54;
+const SHD_SMART_BRIDGE_SAG = 10;
+const SHD_BRIDGE_TOP_SHIFT = -4;
+const SHD_GOO_BLUR = 9;
+const SHD_GOO_SHARP = 12;
+
 // SUNGLASSES (Patch E6): a second glasses style. Solid black lenses, thick black frame, wide lenses with small top corners and big round lower corners. No display glow.
-// SMART_BOTTOM_EXTRA is how much rounder the lower corners of the smart glasses are than the top ones (it is added to the top radius).
 // SUN_LENS_W and SUN_LENS_H are the lens size in picture pixels: a flat top with rounded corners, sides that curve in toward a rounded V at the bottom. SUN_TOP_R is the top corner roundness.
 // SUN_SIDE_START is how far down the sides stay straight before they curve in (0 to 1 of the lens height). SUN_BOTTOM_FLAT is half the width of the rounded bottom (smaller = a sharper V).
 // SUN_FRAME is the frame thickness. SUN_CENTER is the distance of each lens centre from the middle (the two rims join when the gap between lenses is smaller than the frame).
-// SUN_BRIDGE_DROP is how far down the solid bridge block reaches from the top edge. SUN_LENS_OPACITY is how black the lenses are (1 = fully solid).
-const SHD_SMART_BOTTOM_EXTRA = 40;
+// SUN_LENS_OPACITY is how black the lenses are (1 = fully solid).
 const SHD_SUN_LENS_W = 440;
 const SHD_SUN_LENS_H = 350;
 const SHD_SUN_TOP_R = 70;
 const SHD_SUN_SIDE_START = 0.28;
 const SHD_SUN_BOTTOM_FLAT = 90;
 const SHD_SUN_FRAME = 44;
-const SHD_SUN_CENTER = 240;
-const SHD_SUN_BRIDGE_DROP = 120;
+const SHD_SUN_CENTER = 270;
 // SUN_TOP_ARCH is how far the top edge of each lens and frame bulges upward in the middle (picture pixels, 0 = flat).
-// SUN_BRIDGE_HALF is half the width of the bridge neck between the lenses (bigger = a wider, heavier bridge).
+// SUN_BRIDGE_THICK is how thick the bar between the lenses is. SUN_BRIDGE_SAG is how far its underside droops in the middle (picture pixels, negative arches it up).
 const SHD_SUN_TOP_ARCH = 16;
-const SHD_SUN_BRIDGE_HALF = 40;
+const SHD_SUN_BRIDGE_THICK = 60;
+const SHD_SUN_BRIDGE_SAG = 10;
 const SHD_SUN_LENS_OPACITY = 1;
 
 const shParent = window.orbiFacialFeaturesGroup;
@@ -551,30 +584,126 @@ if (!shParent) {
     console.warn('[Orbi] extras: the glasses need the face, they are not available.');
 } else {
     const shW = 1080;
-    const shH = 420;
+    const shH = 460;
     const shLensW = 460;
     const shLensH = 360;
-    const shLensR = 90;
     const shCx = shW / 2;
     const shCy = shH / 2;
     const shLensX = [shCx - 270, shCx + 270];
 
-    function shLensPath(g, cx, cy, w, h, r, extra) {
-        const rt = Math.max(0, r);
-        const rl = Math.max(0, r + ((extra === undefined) ? SHD_SMART_BOTTOM_EXTRA : extra));
-        const x = cx - w / 2;
-        const y = cy - h / 2;
+    // Draws a closed outline with rounded corners. pts are the corner points clockwise, radii are the corner radii, and bows say how far each edge bulges outward at its middle
+    // (edge i runs from corner i to the next corner). A bow of 0 is a straight edge.
+    function shRoundedOutline(g, pts, radii, bows) {
+        const n = pts.length;
+        const tin = [];
+        const tout = [];
+        const rr = [];
+        for (let i = 0; i < n; i += 1) {
+            const p = pts[i];
+            const a = pts[(i + n - 1) % n];
+            const b = pts[(i + 1) % n];
+            let v1x = a[0] - p[0];
+            let v1y = a[1] - p[1];
+            let v2x = b[0] - p[0];
+            let v2y = b[1] - p[1];
+            const l1 = Math.hypot(v1x, v1y);
+            const l2 = Math.hypot(v2x, v2y);
+            v1x /= l1;
+            v1y /= l1;
+            v2x /= l2;
+            v2y /= l2;
+            const cosA = Math.max(-1, Math.min(1, v1x * v2x + v1y * v2y));
+            const tanHalf = Math.tan(Math.acos(cosA) / 2);
+            let r = Math.max(0, radii[i]);
+            let d = tanHalf > 0.0001 ? r / tanHalf : 0;
+            const dMax = Math.min(l1, l2) * 0.5;
+            if (d > dMax) {
+                d = dMax;
+                r = d * tanHalf;
+            }
+            tin.push([p[0] + v1x * d, p[1] + v1y * d]);
+            tout.push([p[0] + v2x * d, p[1] + v2y * d]);
+            rr.push(r);
+        }
         g.beginPath();
-        g.moveTo(x + rt, y);
-        g.lineTo(x + w - rt, y);
-        g.arcTo(x + w, y, x + w, y + rt, rt);
-        g.lineTo(x + w, y + h - rl);
-        g.arcTo(x + w, y + h, x + w - rl, y + h, rl);
-        g.lineTo(x + rl, y + h);
-        g.arcTo(x, y + h, x, y + h - rl, rl);
-        g.lineTo(x, y + rt);
-        g.arcTo(x, y, x + rt, y, rt);
+        g.moveTo(tout[0][0], tout[0][1]);
+        for (let k = 1; k <= n; k += 1) {
+            const j = k - 1;
+            const i = k % n;
+            const from = tout[j];
+            const to = tin[i];
+            const bow = bows[j] || 0;
+            if (bow !== 0) {
+                const ex = to[0] - from[0];
+                const ey = to[1] - from[1];
+                const el = Math.hypot(ex, ey) || 1;
+                g.quadraticCurveTo((from[0] + to[0]) / 2 + (ey / el) * bow * 2, (from[1] + to[1]) / 2 - (ex / el) * bow * 2, to[0], to[1]);
+            } else {
+                g.lineTo(to[0], to[1]);
+            }
+            g.arcTo(pts[i][0], pts[i][1], tout[i][0], tout[i][1], rr[i]);
+        }
         g.closePath();
+    }
+    // One smart lens outline. cx is the lens centre, grow makes it bigger (or smaller when negative) all round, radiusAdd changes the corner roundness.
+    // The side of the lens facing the middle (the nose side) slants, the outer side stays vertical.
+    function shSmartPath(g, cx, grow, radiusAdd) {
+        const s = (cx < shCx) ? 1 : -1;
+        const w = shLensW + grow;
+        const h = shLensH + grow;
+        const top = shCy - h / 2;
+        const bottom = shCy + h / 2;
+        const outerX = cx - s * w / 2;
+        const innerTopX = cx + s * w / 2;
+        const innerBottomX = cx + s * (w / 2 - SHD_SMART_TAPER);
+        const rTop = SHD_SMART_TOP_R + radiusAdd;
+        const rBottom = SHD_SMART_BOTTOM_R + radiusAdd;
+        const leftTop = (s > 0) ? outerX : innerTopX;
+        const rightTop = (s > 0) ? innerTopX : outerX;
+        const rightBottom = (s > 0) ? innerBottomX : outerX;
+        const leftBottom = (s > 0) ? outerX : innerBottomX;
+        shRoundedOutline(g, [[leftTop, top], [rightTop, top], [rightBottom, bottom], [leftBottom, bottom]], [rTop, rTop, rBottom, rBottom], [SHD_SMART_TOP_ARCH, 0, SHD_SMART_BOTTOM_ARCH, 0]);
+    }
+    // The bridge: one bar across the top that reaches into both rims. xl and xr are the inner top edges of the two lenses. It is drawn with the rims and then smoothed (shGoo).
+    function shBridge(g, xl, xr, lensTop, thick, sag) {
+        const x0 = xl - 14;
+        const x1 = xr + 14;
+        const yT = lensTop + SHD_BRIDGE_TOP_SHIFT;
+        const yB = yT + thick;
+        g.beginPath();
+        g.moveTo(x0, yT);
+        g.lineTo(x1, yT);
+        g.lineTo(x1, yB);
+        g.quadraticCurveTo((x0 + x1) / 2, yB + sag * 2, x0, yB);
+        g.closePath();
+        g.fill();
+    }
+    // Smooths the frame: the drawing is blurred and then the edge is sharpened again, so the places where the bridge meets the rims fill in with soft curves.
+    // If the browser cannot do it, the frame is used as drawn.
+    function shGoo(source) {
+        if (!(SHD_GOO_BLUR > 0)) return source;
+        const out = shMakeCanvas();
+        const og = out.g;
+        if (!('filter' in og)) return source;
+        try {
+            og.filter = 'blur(' + SHD_GOO_BLUR + 'px)';
+            og.drawImage(source, 0, 0);
+            og.filter = 'none';
+            const img = og.getImageData(0, 0, shW, shH);
+            const d = img.data;
+            for (let i = 0; i < d.length; i += 4) {
+                const a = d[i + 3];
+                d[i] = 11;
+                d[i + 1] = 11;
+                d[i + 2] = 14;
+                d[i + 3] = Math.max(0, Math.min(255, (a - 128) * SHD_GOO_SHARP + 128));
+            }
+            og.putImageData(img, 0, 0);
+            return out.canvas;
+        } catch (e) {
+            console.warn('[Orbi] glasses: the smoothing was skipped:', e);
+            return source;
+        }
     }
     function shMakeCanvas() {
         const c = document.createElement('canvas');
@@ -595,11 +724,11 @@ if (!shParent) {
     const shLensLayer = shMakeCanvas();
     shLensX.forEach((cx) => {
         const g = shLensLayer.g;
-        shLensPath(g, cx, shCy, shLensW, shLensH, shLensR);
+        shSmartPath(g, cx, 0, 0);
         g.fillStyle = '#05060a';
         g.fill();
         g.save();
-        shLensPath(g, cx, shCy, shLensW, shLensH, shLensR);
+        shSmartPath(g, cx, 0, 0);
         g.clip();
         g.fillStyle = 'rgba(235, 240, 250, 0.10)';
         g.beginPath();
@@ -617,44 +746,57 @@ if (!shParent) {
     shLensX.forEach((cx) => {
         const g = shGlowLayer.g;
         g.save();
-        shLensPath(g, cx, shCy, shLensW, shLensH, shLensR);
+        shSmartPath(g, cx, 0, 0);
         g.clip();
         g.shadowColor = 'rgba(' + SHD_GLOW_RGB + ', 1)';
         g.shadowBlur = 26;
         g.strokeStyle = 'rgba(' + SHD_GLOW_RGB + ', 0.85)';
         g.lineWidth = 12;
-        shLensPath(g, cx, shCy, shLensW - 14, shLensH - 14, shLensR - 6);
+        shSmartPath(g, cx, -14, -6);
         g.stroke();
         g.restore();
     });
 
-    // Layer 3: the thick black frame, the bridge and the short arms, with a faint edge light so the black frame reads against the black lenses.
+    // Layer 3: the thick black frame with the bridge bar (rims and bar are smoothed together), then the short arms and a faint edge light so the black frame reads against the black lenses.
     const shFrameLayer = shMakeCanvas();
     {
         const g = shFrameLayer.g;
-        g.strokeStyle = '#0b0b0e';
-        g.lineWidth = SHD_FRAME_WIDTH;
+        const body = shMakeCanvas();
+        const b = body.g;
+        b.fillStyle = '#0b0b0e';
+        b.strokeStyle = '#0b0b0e';
+        b.lineWidth = SHD_FRAME_WIDTH;
         shLensX.forEach((cx) => {
-            shLensPath(g, cx, shCy, shLensW + 4, shLensH + 4, shLensR);
-            g.stroke();
+            shSmartPath(b, cx, 4, 0);
+            b.stroke();
         });
+        const gapLeft = shLensX[0] + shLensW / 2;
+        const gapRight = shLensX[1] - shLensW / 2;
+        const lensTop = shCy - shLensH / 2;
+        shBridge(b, gapLeft, gapRight, lensTop, SHD_SMART_BRIDGE_THICK, SHD_SMART_BRIDGE_SAG);
+        g.drawImage(shGoo(body.canvas), 0, 0);
+        g.strokeStyle = '#0b0b0e';
         g.lineWidth = SHD_FRAME_WIDTH + 2;
-        g.beginPath();
-        g.moveTo(shCx - 36, shCy - 95);
-        g.lineTo(shCx + 36, shCy - 95);
-        g.stroke();
         g.beginPath();
         g.moveTo(shLensX[0] - shLensW / 2, shCy - 110);
         g.lineTo(8, shCy - 122);
         g.moveTo(shLensX[1] + shLensW / 2, shCy - 110);
         g.lineTo(shW - 8, shCy - 122);
         g.stroke();
+        // The faint edge light is left out around the bridge so there is no seam line across it.
+        const bandHalf = (gapRight - gapLeft) / 2 + 30;
+        g.save();
+        g.beginPath();
+        g.rect(0, 0, shW, shH);
+        g.rect(shCx - bandHalf, 0, bandHalf * 2, lensTop + SHD_SMART_BRIDGE_THICK + 40);
+        g.clip('evenodd');
         g.strokeStyle = 'rgba(255, 255, 255, 0.14)';
         g.lineWidth = 3;
         shLensX.forEach((cx) => {
-            shLensPath(g, cx, shCy, shLensW + SHD_FRAME_WIDTH + 4, shLensH + SHD_FRAME_WIDTH + 4, shLensR + SHD_FRAME_WIDTH / 2);
+            shSmartPath(g, cx, SHD_FRAME_WIDTH + 4, SHD_FRAME_WIDTH / 2);
             g.stroke();
         });
+        g.restore();
     }
 
     const shLensMat = shMakeMaterial(shLensLayer.canvas);
@@ -714,31 +856,23 @@ if (!shParent) {
     const sunFrameLayer = shMakeCanvas();
     {
         const g = sunFrameLayer.g;
+        const sunBody = shMakeCanvas();
+        const bd = sunBody.g;
+        bd.fillStyle = '#0b0b0e';
+        bd.strokeStyle = '#0b0b0e';
+        bd.lineWidth = SHD_SUN_FRAME;
+        sunLensX.forEach((cx) => {
+            shSunPath(bd, cx, shCy, SHD_SUN_LENS_W + 6, SHD_SUN_LENS_H + 6, SHD_SUN_TOP_R, SHD_SUN_BOTTOM_FLAT);
+            bd.stroke();
+        });
+        // The bridge is one bar across the top that reaches into both rims. The drawing is smoothed so the joins become soft curves, with open space under the bar.
+        const sunGapL = sunLensX[0] + SHD_SUN_LENS_W / 2;
+        const sunGapR = sunLensX[1] - SHD_SUN_LENS_W / 2;
+        shBridge(bd, sunGapL, sunGapR, sunTop, SHD_SUN_BRIDGE_THICK, SHD_SUN_BRIDGE_SAG);
+        const wide = (sunGapR - sunGapL) / 2 + 44;
+        g.drawImage(shGoo(sunBody.canvas), 0, 0);
         g.fillStyle = '#0b0b0e';
         g.strokeStyle = '#0b0b0e';
-        g.lineWidth = SHD_SUN_FRAME;
-        sunLensX.forEach((cx) => {
-            shSunPath(g, cx, shCy, SHD_SUN_LENS_W + 6, SHD_SUN_LENS_H + 6, SHD_SUN_TOP_R, SHD_SUN_BOTTOM_FLAT);
-            g.stroke();
-        });
-        // The bridge: a wide solid bar across the top that narrows into a neck with a rounded bottom, joined to both rims.
-        const bh = SHD_SUN_BRIDGE_HALF;
-        const wide = bh + 34;
-        const topY = sunTop - SHD_SUN_FRAME / 2 + 8;
-        const neckY = sunTop + SHD_SUN_FRAME / 2 + 14;
-        const dropY = sunTop + SHD_SUN_BRIDGE_DROP;
-        g.beginPath();
-        g.moveTo(shCx - wide, topY);
-        g.lineTo(shCx + wide, topY);
-        g.lineTo(shCx + wide, neckY - 8);
-        g.bezierCurveTo(shCx + wide, neckY + 12, shCx + bh, neckY + 4, shCx + bh, neckY + 34);
-        g.lineTo(shCx + bh, dropY - 24);
-        g.quadraticCurveTo(shCx + bh, dropY, shCx, dropY);
-        g.quadraticCurveTo(shCx - bh, dropY, shCx - bh, dropY - 24);
-        g.lineTo(shCx - bh, neckY + 34);
-        g.bezierCurveTo(shCx - bh, neckY + 4, shCx - wide, neckY + 12, shCx - wide, neckY - 8);
-        g.closePath();
-        g.fill();
         g.lineWidth = 36;
         g.beginPath();
         g.moveTo(sunLensX[0] - SHD_SUN_LENS_W / 2, sunTop + 34);
@@ -802,6 +936,10 @@ if (!shParent) {
         console.log('[Orbi] glasses style: ' + shStyle);
     }
 
+    // How much the glasses cover the eyes right now, from 0 (off, or slid far down for the peek) to 1 (on the eyes). main.js uses it to keep the brows up and stop blinks, the brain uses it to pick fitting faces.
+    function shCover() {
+        return Math.max(0, Math.min(1, 1 - Math.abs(shOffset) / SHD_COVER_RANGE));
+    }
     function shTick(now) {
         requestAnimationFrame(shTick);
         const dt = Math.min(0.05, (now - shLast) / 1000);
@@ -827,7 +965,8 @@ if (!shParent) {
         const shActive = (shStyle === 'sun') ? shSunGroup : shGroup;
         shGroup.visible = shActive === shGroup;
         shSunGroup.visible = shActive === shSunGroup;
-        shActive.position.set(0, SHD_EYE_Y + shOffset, 1.9);
+        shActive.position.set(0, SHD_EYE_Y - SHD_LOWER + shOffset, 1.9);
+        shActive.scale.setScalar(SHD_SCALE);
         shActive.rotation.z = shRot;
     }
     requestAnimationFrame(shTick);
@@ -849,7 +988,9 @@ if (!shParent) {
         off: shOff,
         state: () => shState,
         style: (name) => shSetStyle(name),
-        toggleStyle: shToggleStyle
+        toggleStyle: shToggleStyle,
+        cover: shCover,
+        browLift: () => shCover() * SHD_BROW_LIFT
     });
     console.log('[Orbi] smart glasses ready. Press X to cycle off, on, peek. Shift+X switches the style (smart or sun), or try orbiShades.on(4, "sun").');
 }
