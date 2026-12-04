@@ -28,7 +28,11 @@ const BrainConfig = {
     confusedHoldMs: 3200,
     shadesHoldMs: 3000,
     shadesBragChance: 0.35,
-    shadesStyleResetMs: 1500
+    shadesStyleResetMs: 1500,
+    heatFromC: 30,
+    heatToC: 40,
+    heatHoldMs: 8000,
+    heatWeight: 4
 };
 
 let currentMood = 'calm';
@@ -154,6 +158,16 @@ function pickShadesStyle() {
     if (hot) return 'sun';
     return Math.random() < BrainConfig.shadesBragChance ? 'sun' : 'smart';
 }
+// The hot face: how hot it feels comes from the temperature. The two temperatures (just warm = level 0, melting = level 1) are in BrainConfig. Without a reading it uses the middle level.
+function weatherHot() {
+    return !!(window.orbiWeather && window.orbiWeather.isHot && window.orbiWeather.isHot());
+}
+function heatLevelNow() {
+    const t = (window.orbiWeather && window.orbiWeather.temp) ? Number(window.orbiWeather.temp()) : NaN;
+    if (!Number.isFinite(t)) return 0.5;
+    return Math.max(0, Math.min(1, (t - BrainConfig.heatFromC) / (BrainConfig.heatToC - BrainConfig.heatFromC)));
+}
+
 // Every gesture lives here. cooldown is the minimum time before it can be picked again. when says if it makes sense right now.
 // gap is the pause range after it. repeatOk lets it run twice in a row.
 const GESTURES = {
@@ -316,6 +330,22 @@ const GESTURES = {
                     if (window.orbiShades.state() === 'off') window.orbiShades.style(styleBefore);
                 }, BrainConfig.shadesStyleResetMs);
             }
+            goFace('neutral');
+            await wait(800);
+        }
+    },
+    hot: {
+        cooldown: 180000,
+        when: () => awake() && !!window.orbiHeat && weatherHot(),
+        gap: [2500, 6000],
+        run: async () => {
+            // Too warm: the hot face starts a little below the wanted level, rises to the level the temperature asks for, holds, then goes back to Neutral. Skipped behind glasses.
+            if (glassesOn()) return;
+            const level = heatLevelNow();
+            goFace('hot', { level: Math.max(0, level - 0.35) });
+            await wait(1500);
+            goFace('hot', { level: level });
+            await wait(BrainConfig.heatHoldMs);
             goFace('neutral');
             await wait(800);
         }
@@ -497,7 +527,9 @@ function decideNextGesture() {
         if (elapsed > BrainConfig.boredThresholdMs && elapsed <= sleepThreshold) currentMood = 'bored';
         else if (elapsed <= BrainConfig.boredThresholdMs) currentMood = 'calm';
     }
-    return pickFrom(poolFor(currentMood, timeOfDay));
+    const pool = poolFor(currentMood, timeOfDay);
+    if ((currentMood === 'calm' || currentMood === 'bored') && weatherHot()) pool.push(['hot', BrainConfig.heatWeight]);
+    return pickFrom(pool);
 }
 
 // options.ignoreSequence lets a user action override a running sequence. options.ignorePause is for manual tests.

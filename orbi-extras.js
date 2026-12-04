@@ -24,15 +24,28 @@ const DROP_OPACITY = 0.9;
 const DROP_FALL = 2.4;
 const DROP_LIFE = 2.6;
 const DROP_DELAY = 1.1;
-const DROP_X = [3.9, -3.9];
+const DROP_X = [3.9, -3.9, 3.2, -3.2, 4.6, -4.6];
 const DROP_TOP_Y = 3.0;
 const SHOW_SECONDS = 4;
+// Heat (the hot face): BLUSH is the blush strength at full heat, BLUSH_GROW how much bigger the patches get, RED how far the blush turns from pink toward red (0 to 1).
+// DROP_SPEED is how much faster the drops fall at full heat. DROP_AT is the heat each of the six drops starts to show at (the first two are the Pity drops).
+const HEAT_BLUSH = 1;
+const HEAT_BLUSH_GROW = 0.5;
+const HEAT_RED = 0.35;
+const HEAT_DROP_SPEED = 1.2;
+const HEAT_DROP_AT = [0.05, 0.05, 0.4, 0.4, 0.7, 0.7];
 
 // How bright the face is right now, from 0 to 1 (1 = normal), read from main.js. Without that hook it stays 1.
 // The blush, the drops, the question mark and the sleep bubble multiply their colour by it, like the eyes do, so they dim with the face.
 function glowLevel() {
     const g = window.orbiGlow ? window.orbiGlow.level() : 1;
     return Number.isFinite(g) ? Math.max(0, Math.min(1, g)) : 1;
+}
+
+// How hot the face is right now, from 0 to 1, read from main.js. Without that hook it stays 0.
+function heatLevel() {
+    const h = window.orbiHeat ? window.orbiHeat.level() : 0;
+    return Number.isFinite(h) ? Math.max(0, Math.min(1, h)) : 0;
 }
 
 const features = window.orbiFacialFeaturesGroup;
@@ -95,7 +108,7 @@ if (!features) {
         group.position.set(x, DROP_TOP_Y, 2);
         group.visible = false;
         features.add(group);
-        return { group: group, material: material, highlightMaterial: highlightMaterial, x: x, delay: i * DROP_DELAY };
+        return { group: group, material: material, highlightMaterial: highlightMaterial, x: x, delay: i * DROP_DELAY, phase: ((-(i * DROP_DELAY) / DROP_LIFE) % 1 + 1) % 1, index: i };
     });
 
     // Forced blush (the embarrassed gesture, the B key, a message): strength 0 means not forced.
@@ -144,7 +157,8 @@ if (!features) {
         const dt = Math.min(0.1, (now - lastFrame) / 1000);
         lastFrame = now;
         const wants = faceWants();
-        const blushGoal = Math.max(forceStrength, wants.blush);
+        const heat = heatLevel();
+        const blushGoal = Math.max(forceStrength, wants.blush, heat * HEAT_BLUSH);
         const dropGoal = Math.max(forceStrength > 0 && forceDrops ? 1 : 0, wants.sweat);
         const k = 1 - Math.exp(-dt * FADE_SPEED);
         blushAmount += (blushGoal - blushAmount) * k;
@@ -153,19 +167,25 @@ if (!features) {
         if (dropGoal === 0 && dropAmount < 0.002) dropAmount = 0;
         const blushVisible = blushAmount > 0.01;
         blushMaterial.opacity = blushAmount * BLUSH_OPACITY;
-        blushMaterial.color.setScalar(glowLevel());
+        const glow = glowLevel();
+        const redShare = 1 - HEAT_RED * heat;
+        blushMaterial.color.setRGB(glow, glow * redShare, glow * redShare);
+        const blushScale = 1 + HEAT_BLUSH_GROW * heat;
+        blushMeshes.forEach((mesh) => { mesh.scale.set(blushScale, blushScale, 1); });
         blushMeshes.forEach((mesh) => { mesh.visible = blushVisible; });
-        const dropsVisible = dropAmount > 0.01;
-        const seconds = now / 1000;
+        const dropSpeed = 1 + HEAT_DROP_SPEED * heat;
         drops.forEach((d) => {
-            if (!dropsVisible) {
+            d.phase = (d.phase + dt * dropSpeed / DROP_LIFE) % 1;
+            const heatShare = Math.max(0, Math.min(1, (heat - HEAT_DROP_AT[d.index]) / 0.2));
+            const amount = Math.max(d.index < 2 ? dropAmount : 0, heatShare);
+            if (amount < 0.01) {
                 d.group.visible = false;
                 return;
             }
-            const t = (((seconds - d.delay) % DROP_LIFE) + DROP_LIFE) % DROP_LIFE / DROP_LIFE;
+            const t = d.phase;
             const grow = Math.min(1, t / 0.2);
             const fade = t > 0.75 ? (1 - t) / 0.25 : 1;
-            const alpha = DROP_OPACITY * fade * dropAmount;
+            const alpha = DROP_OPACITY * fade * amount;
             d.group.position.set(d.x, DROP_TOP_Y - DROP_FALL * t * t, 2);
             d.group.scale.set(DROP_SIZE * 0.8 * grow, DROP_SIZE * grow, 1);
             d.material.opacity = alpha;

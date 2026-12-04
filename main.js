@@ -1813,9 +1813,17 @@ function updateMouth(delta) {
     const tongueGoal = (shape.openable && shape.tongue) ? THREE.MathUtils.clamp((open - 0.25) / 0.4, 0, 1) : 0;
     mouthTongue = THREE.MathUtils.damp(mouthTongue, tongueGoal, 8, delta);
     const tongueScale = Math.max(0.05, THREE.MathUtils.clamp(mouthCur.len / (YAWN_RECT_HEIGHT - YAWN_RECT_WIDTH), 0, 1));
-    const fullHeight = mouthCur.len + mouthCur.hwTop + mouthCur.hwBottom;
+    const tongueReach = mouthCur.len / 2 + (mouthCur.hwTop + mouthCur.hwBottom) / 2 - (YAWN_TONGUE_HEIGHT / 2 + YAWN_TONGUE_INSET) * tongueScale;
     yawnTongueMesh.scale.setScalar(tongueScale);
-    yawnTongueMesh.position.set(mouthCur.x, mouthCur.y - fullHeight / 2 + (YAWN_TONGUE_HEIGHT / 2 + YAWN_TONGUE_INSET) * tongueScale, 0.01);
+    if (shape.tongueDown) {
+        const tongueGrow = Math.max(0.05, mouthTongue);
+        yawnTongueMesh.scale.set(HEAT_TONGUE_W * tongueGrow, HEAT_TONGUE_H * tongueGrow, 1);
+        yawnTongueMesh.position.set(mouthCur.x, mouthCur.y - mouthCur.hwBottom * 0.25 - YAWN_TONGUE_HEIGHT * HEAT_TONGUE_H * tongueGrow / 2, 0.01);
+        yawnTongueMesh.rotation.z = 0;
+    } else {
+        yawnTongueMesh.position.set(mouthCur.x + Math.cos(mouthCur.angle) * tongueReach, mouthCur.y + Math.sin(mouthCur.angle) * tongueReach, 0.01);
+        yawnTongueMesh.rotation.z = mouthCur.angle + Math.PI / 2;
+    }
     tongueMat.opacity = mouthTongue;
     yawnTongueMesh.visible = mouthTongue > 0.01;
 }
@@ -2333,6 +2341,106 @@ window.addEventListener('keydown', (event) => {
     else playWink();
 });
 
+// ==========================================================
+// HOT FACE
+// One heat level from 0 to 1 (eased, like the joy level) drives everything. Level 0 is just warm: tired half-lidded eyes, sagging brows, low pupils, a flat wobbly mouth.
+// The middle levels have heavier lids and the face sinks lower. Level 1 is melting: the mouth opens into the flat panting mouth with the tongue, it pulses, and the face sways slowly.
+// It never blinks, and neither the mouse nor the face lean moves the pupils. Call it with the name hot and the option level. Console: orbiHeat.set(0.8). Key T steps through the levels and then Neutral.
+// EASE_SPEED is how fast the face follows a change of level (lower = slower). SAG is how far the whole face sinks at level 1 (face units). SWAY and SWAY_SPEED are the slow side to side sway while melting.
+// LID_LOW and LID_HIGH are the lid closure at level 0 and at level 1. PUPIL_LOW and PUPIL_HIGH are how low the pupils sit (negative = down).
+// MOUTH_OPEN_FROM and MOUTH_OPEN_TO are the levels between which the mouth goes from the flat line to the open panting mouth. MOUTH_FLAT_* shape the flat mouth.
+// WOBBLE is how much the flat mouth shivers. PANT is how much the open mouth pulses and PANT_SPEED how fast.
+// ==========================================================
+const HEAT_EASE_SPEED = 2.2;
+const HEAT_SAG = 0.25;
+const HEAT_SWAY = 0.15;
+const HEAT_SWAY_SPEED = 0.9;
+const HEAT_LID_LOW = 0.25;
+const HEAT_LID_HIGH = 0.55;
+const HEAT_PUPIL_LOW = -0.15;
+const HEAT_PUPIL_HIGH = -0.3;
+const HEAT_MOUTH_OPEN_FROM = 0.6;
+const HEAT_MOUTH_OPEN_TO = 0.85;
+const HEAT_MOUTH_FLAT_LEN = 0.9;
+const HEAT_MOUTH_FLAT_CURVE = 0.1;
+const HEAT_MOUTH_FLAT_THICK = 0.15;
+// Open panting mouth: an ellipse. It is a circle of half height OPEN_HALF, stretched sideways by STRETCH (1 = a circle, 1.6 = wider than tall).
+const HEAT_MOUTH_STRETCH = 1;
+const HEAT_MOUTH_OPEN_HALF = 0.5;
+// Panting tongue: TONGUE_W and TONGUE_H stretch it (1 = the crying tongue size). TONGUE_COLOR is the pink it fades to as the heat rises.
+const HEAT_TONGUE_W = 2;
+const HEAT_TONGUE_H = 1.4;
+const HEAT_TONGUE_COLOR = new THREE.Color(0xE57A8A);
+const HEAT_WOBBLE = 0.2;
+const HEAT_PANT = 0.3;
+const HEAT_PANT_SPEED = 2.2;
+
+let heatCur = 0;
+let heatLevelSet = 0.5;
+let heatSagY = 0;
+let heatSwayX = 0;
+
+// The hot mouth is the flat panting mouth (with the tongue) that opens out of a flat line. yawnOpenTarget carries the opening, like it does for crying.
+const hotMouth = new THREE.Group();
+const hotOpenShape = { len: 0, curve: 0, angle: 0, hwTop: HEAT_MOUTH_OPEN_HALF, hwBottom: HEAT_MOUTH_OPEN_HALF, p: 1, x: 0, y: -0.1 };
+const hotFlatShape = { len: HEAT_MOUTH_FLAT_LEN, curve: HEAT_MOUTH_FLAT_CURVE, angle: 0, hwTop: HEAT_MOUTH_FLAT_THICK / 2, hwBottom: HEAT_MOUTH_FLAT_THICK / 2, p: 1, x: 0, y: -0.05 };
+MOUTH_SHAPES.set(hotMouth, Object.assign({}, hotOpenShape, { openable: true, tongue: 0, tongueDown: true, dot: hotFlatShape }));
+
+function makeHeatRecipe(level) {
+    const L = THREE.MathUtils.clamp(level, 0, 1);
+    const lid = THREE.MathUtils.lerp(HEAT_LID_LOW, HEAT_LID_HIGH, L);
+    const pupil = THREE.MathUtils.lerp(HEAT_PUPIL_LOW, HEAT_PUPIL_HIGH, L);
+    const open = THREE.MathUtils.clamp((L - HEAT_MOUTH_OPEN_FROM) / (HEAT_MOUTH_OPEN_TO - HEAT_MOUTH_OPEN_FROM), 0, 1);
+    return {
+        lens: 1, happyEyes: false, pupilY: pupil, browY: 0, browRot: 0, showHighlights: false,
+        mouth: hotMouth, mouthOpen: open, noBlink: true, noMouseTrack: true, glanceScale: 0, heatLevel: 0.1 + 0.9 * L,
+        browBend: { curve: -(0.1 + 0.3 * L), outer: -(0.05 + 0.15 * L) },
+        left: { lidClosure: lid, pupilX: 0 },
+        right: { lidClosure: lid, pupilX: 0 }
+    };
+}
+EXPRESSIONS.hot = makeHeatRecipe(0.5);
+
+// Sets the level of the hot face (when options carry one) and rebuilds its numbers.
+function applyHeatLevel(opts) {
+    if (opts && opts.level !== undefined) heatLevelSet = THREE.MathUtils.clamp(Number(opts.level) || 0, 0, 1);
+    const r = makeHeatRecipe(heatLevelSet);
+    Object.keys(r).forEach((k) => { EXPRESSIONS.hot[k] = r[k]; });
+}
+
+// Runs every frame: eases the heat level, works out the sag and the sway of the face, and shivers or pulses the mouth.
+function updateHeat(time, delta) {
+    const goal = currentTarget.heatLevel || 0;
+    heatCur = THREE.MathUtils.damp(heatCur, goal, HEAT_EASE_SPEED, delta);
+    if (Math.abs(heatCur - goal) < 0.0005) heatCur = goal;
+    const melt = THREE.MathUtils.clamp((heatCur - 0.5) / 0.5, 0, 1);
+    heatSagY = heatCur * HEAT_SAG;
+    heatSwayX = Math.sin(time * HEAT_SWAY_SPEED) * HEAT_SWAY * melt;
+    if (heatCur < 0.01) return;
+    const open = THREE.MathUtils.clamp(yawnOpenCurrent, 0, 1);
+    const flat = (1 - open) * heatCur;
+    const pant = open * heatCur;
+    mouthFx.qx *= 1 + (HEAT_MOUTH_STRETCH - 1) * open;
+    mouthFx.qx *= 1 + HEAT_WOBBLE * 0.4 * flat * Math.sin(time * 5.3);
+    const heatZoom = 1 + HEAT_PANT * pant * Math.sin(time * HEAT_PANT_SPEED);
+    mouthFx.qx *= heatZoom;
+    mouthFx.qy *= (1 + HEAT_WOBBLE * flat * Math.sin(time * 8.1)) * heatZoom;
+}
+
+window.orbiHeat = Object.freeze({
+    set: (level, opts) => setExpression('hot', Object.assign({}, opts || {}, { level: level })),
+    level: () => heatCur,
+    isOn: () => currentExpressionName === 'hot'
+});
+// Key T steps through the levels 0, 0.25, 0.5, 0.75, 1 and then Neutral.
+let heatKeyStep = -1;
+window.addEventListener('keydown', (event) => {
+    if (event.key !== 't' && event.key !== 'T') return;
+    heatKeyStep = (heatKeyStep + 1) % 6;
+    if (heatKeyStep === 5) setExpression('neutral');
+    else setExpression('hot', { level: heatKeyStep * 0.25 });
+});
+
 // Curious is the name used by the keys and the AI. It turns into the left or right version here, where the side is the eye that narrows.
 function resolveCurious(name, opts) {
     if (name !== 'curious') return name;
@@ -2590,6 +2698,7 @@ function setExpression(name, opts) {
     if (name === 'smirkLeft' || name === 'smirkRight') prepareSmirkLook(name, opts);
     if (name === 'joy') applyJoyLevel(opts);
     if (name === 'happy' || name === 'excited' || name === 'joy') prepareJoyLook(name, opts);
+    if (name === 'hot') applyHeatLevel(opts);
     if (!EXPRESSIONS[name]) return;
     nextDrift = (opts && opts.drift) ? opts.drift : null;
     if (sequenceInternal || name === currentExpressionName || !(wantArrivalBlink(name, opts) || (TRANSITION_BLINK_ENABLED && needsMaskedSwap(currentTarget, EXPRESSIONS[name])))) {
@@ -3082,6 +3191,7 @@ function animate() {
     if (Math.abs(browSquareCur - browSquareTarget) < 0.002) browSquareCur = browSquareTarget;
     eyeSpreadCur = joyCur * EXCITED_EYE_SPREAD;
     sparkSizeCur = 1 + joyCur * (EXCITED_SPARK_SIZE - 1);
+    updateHeat(time, delta);
 
     // Move the complete visual composition; its gradient and face share one transform.
     screenMotionController.update(delta);
@@ -3176,8 +3286,8 @@ function animate() {
     const blinkProgress = updateBlink();
     arrivalBrowHold = THREE.MathUtils.damp(arrivalBrowHold, arrivalDipOn ? (1 - ARRIVAL_BROW_FOLLOW) : 0, ARRIVAL_BROW_HOLD_SPEED, delta);
     // Arrival dip: the whole face sinks as the eyes close and rises as they open. Only faces with arrivalDip use it.
-    facialFeaturesGroup.position.x = driftState.x;
-    facialFeaturesGroup.position.y = driftState.y + (arrivalDipOn ? -ARRIVAL_DIP_DISTANCE * applyBlinkEasing(blinkProgress, 'smootherstep') : 0);
+    facialFeaturesGroup.position.x = driftState.x + heatSwayX;
+    facialFeaturesGroup.position.y = driftState.y - heatSagY + (arrivalDipOn ? -ARRIVAL_DIP_DISTANCE * applyBlinkEasing(blinkProgress, 'smootherstep') : 0);
 
     eyeData.forEach((data, index) => {
         const side = index === 0 ? 'left' : 'right';
@@ -3301,7 +3411,7 @@ function animate() {
     upperLidMaterial.color.setScalar(glowCurrent);
     blueMat.color.copy(SCLERA_BASE_COLOR).multiplyScalar(Math.min(glowCurrent, 1));
     whiteMat.color.copy(HIGHLIGHT_BASE_COLOR).multiplyScalar(Math.min(glowCurrent, 1));
-    tongueMat.color.copy(YAWN_TONGUE_BASE).multiplyScalar(Math.min(glowCurrent, 1));
+    tongueMat.color.copy(YAWN_TONGUE_BASE).lerp(HEAT_TONGUE_COLOR, heatCur).multiplyScalar(Math.min(glowCurrent, 1));
     bloomPass.strength = BLOOM_BASE_STRENGTH + Math.max(0, glowCurrent - 1) * BLOOM_GLOW_BOOST;
 
 orbiGroup.scale.setScalar(1 + Math.sin(time * 2) * 0.005);
