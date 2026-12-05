@@ -2551,6 +2551,76 @@ window.addEventListener('keydown', (event) => {
     else setExpression('cold', { level: coldKeyStep * 0.25 });
 });
 
+// ==========================================================
+// WHOOPS
+// The "oops, I did that" look. Half-lidded eyes that glance away and a little down, worried brows with the inner ends up, and a short lopsided smirk that wobbles like an embarrassed grin.
+// The blush comes from orbi-extras.js. It never blinks, and the mouse does not move the pupils. Call it with the name whoops and the option side (left or right, the side the glance and the smirk lean to; none keeps the current one or picks at random).
+// Key O plays it and pressing O again flips the side. Console: orbiWhoops.play({ side: 'left' }).
+// LID is how far the upper lids drop. PUPIL_DOWN is how low the pupils sit (negative = down). LOOK_X is how far they glance sideways. BROW_TILT is how much the inner brow ends rise.
+// MOUTH_* shape the smirk (negative curve = a smile, TILT turns it, X moves it sideways). WOBBLE is how much the mouth shivers and WOBBLE_SPEED how fast. HOLD_MS is how long the key test holds it.
+// ==========================================================
+const WHOOPS_LID = 0.28;
+const WHOOPS_PUPIL_DOWN = -0.2;
+const WHOOPS_LOOK_X = 0.3;
+const WHOOPS_BROW_TILT = 0.25;
+const WHOOPS_MOUTH_LEN = 0.9;
+const WHOOPS_MOUTH_CURVE = -0.5;
+const WHOOPS_MOUTH_TILT = 0.2;
+const WHOOPS_MOUTH_THICK = 0.14;
+const WHOOPS_MOUTH_X = 0.1;
+const WHOOPS_WOBBLE = 0.12;
+const WHOOPS_WOBBLE_SPEED = 9;
+const WHOOPS_HOLD_MS = 3000;
+
+let whoopsSide = 1;
+const whoopsMouth = new THREE.Group();
+MOUTH_SHAPES.set(whoopsMouth, { len: WHOOPS_MOUTH_LEN, curve: WHOOPS_MOUTH_CURVE, angle: WHOOPS_MOUTH_TILT, hwTop: WHOOPS_MOUTH_THICK / 2, hwBottom: WHOOPS_MOUTH_THICK / 2, p: 1, x: WHOOPS_MOUTH_X, y: -0.05 });
+EXPRESSIONS.whoops = {
+    lens: 1, happyEyes: false, pupilY: WHOOPS_PUPIL_DOWN, browY: 0, browRot: -WHOOPS_BROW_TILT, showHighlights: false,
+    mouth: whoopsMouth, noBlink: true, noMouseTrack: true, glanceScale: 0,
+    left: { lidClosure: WHOOPS_LID, pupilX: WHOOPS_LOOK_X },
+    right: { lidClosure: WHOOPS_LID, pupilX: WHOOPS_LOOK_X }
+};
+
+// Picks the side (from the options, else keeps the current one while Whoops shows, else random) and turns the glance and the smirk that way.
+function applyWhoops(opts) {
+    if (opts && opts.side === 'left') whoopsSide = -1;
+    else if (opts && opts.side === 'right') whoopsSide = 1;
+    else if (currentExpressionName !== 'whoops') whoopsSide = Math.random() < 0.5 ? -1 : 1;
+    const r = EXPRESSIONS.whoops;
+    r.left.pupilX = whoopsSide * WHOOPS_LOOK_X;
+    r.right.pupilX = whoopsSide * WHOOPS_LOOK_X;
+    const shape = MOUTH_SHAPES.get(whoopsMouth);
+    shape.angle = whoopsSide * WHOOPS_MOUTH_TILT;
+    shape.x = whoopsSide * WHOOPS_MOUTH_X;
+    if (currentExpressionName === 'whoops') eyeExpressionController.setEyeTargets(composeEyeTargets());
+}
+
+// Runs every frame: shivers the mouth a little while Whoops shows.
+function updateWhoops(time) {
+    if (currentExpressionName !== 'whoops') return;
+    mouthFx.qy *= 1 + WHOOPS_WOBBLE * Math.sin(time * WHOOPS_WOBBLE_SPEED);
+    mouthFx.qx *= 1 + WHOOPS_WOBBLE * 0.5 * Math.sin(time * WHOOPS_WOBBLE_SPEED * 0.8 + 1);
+}
+
+let whoopsToken = 0;
+function playWhoops(opts) {
+    whoopsToken += 1;
+    const mine = whoopsToken;
+    setExpression('whoops', opts);
+    setTimeout(() => {
+        if (mine === whoopsToken && currentExpressionName === 'whoops') setExpression('neutral');
+    }, WHOOPS_HOLD_MS);
+}
+window.orbiWhoops = Object.freeze({
+    play: (opts) => playWhoops(opts)
+});
+window.addEventListener('keydown', (event) => {
+    if (event.key !== 'o' && event.key !== 'O') return;
+    if (currentExpressionName === 'whoops') playWhoops({ side: whoopsSide > 0 ? 'left' : 'right' });
+    else playWhoops();
+});
+
 // Curious is the name used by the keys and the AI. It turns into the left or right version here, where the side is the eye that narrows.
 function resolveCurious(name, opts) {
     if (name !== 'curious') return name;
@@ -2810,6 +2880,7 @@ function setExpression(name, opts) {
     if (name === 'happy' || name === 'excited' || name === 'joy') prepareJoyLook(name, opts);
     if (name === 'hot') applyHeatLevel(opts);
     if (name === 'cold') applyColdLevel(opts);
+    if (name === 'whoops') applyWhoops(opts);
     if (!EXPRESSIONS[name]) return;
     nextDrift = (opts && opts.drift) ? opts.drift : null;
     if (sequenceInternal || name === currentExpressionName || !(wantArrivalBlink(name, opts) || (TRANSITION_BLINK_ENABLED && needsMaskedSwap(currentTarget, EXPRESSIONS[name])))) {
@@ -3304,6 +3375,7 @@ function animate() {
     sparkSizeCur = 1 + joyCur * (EXCITED_SPARK_SIZE - 1);
     updateHeat(time, delta);
     updateCold(time, delta);
+    updateWhoops(time);
 
     // Move the complete visual composition; its gradient and face share one transform.
     screenMotionController.update(delta);

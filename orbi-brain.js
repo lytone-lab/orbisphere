@@ -36,7 +36,15 @@ const BrainConfig = {
     coldFromC: 10,
     coldToC: 0,
     coldHoldMs: 8000,
-    coldWeight: 4
+    coldWeight: 4,
+    workFrom: 9,
+    workTo: 17,
+    workSmartChance: 0.8,
+    workShadesWeight: 3,
+    msgShadesChance: 0.3,
+    whoopsHoldMs: 3000,
+    whoopsAfterMsgChance: 0.25,
+    whoopsWeight: 2
 };
 
 let currentMood = 'calm';
@@ -156,10 +164,20 @@ async function smirkReaction() {
 // The smart glasses are for feeling confident, smart or professional. shadesBragChance (in BrainConfig) is how often he brags with the sunglasses.
 // A weather source only needs to provide window.orbiWeather.isHot() returning true or false.
 let shadesForced = null;
+let messageShades = false;
+// Working hours: weekdays between the two hours in BrainConfig. Then Orbi feels professional and prefers the smart glasses.
+function workHours() {
+    const d = new Date();
+    const day = d.getDay();
+    const h = d.getHours();
+    return day >= 1 && day <= 5 && h >= BrainConfig.workFrom && h < BrainConfig.workTo;
+}
 function pickShadesStyle() {
     if (shadesForced) return shadesForced;
     const hot = !!(window.orbiWeather && window.orbiWeather.isHot && window.orbiWeather.isHot());
     if (hot) return 'sun';
+    if (messageShades) return 'smart';
+    if (workHours() && Math.random() < BrainConfig.workSmartChance) return 'smart';
     return Math.random() < BrainConfig.shadesBragChance ? 'sun' : 'smart';
 }
 // The hot face: how hot it feels comes from the temperature. The two temperatures (just warm = level 0, melting = level 1) are in BrainConfig. Without a reading it uses the middle level.
@@ -381,6 +399,20 @@ const GESTURES = {
             await wait(800);
         }
     },
+    whoops: {
+        cooldown: 40000,
+        when: awake,
+        gap: [2000, 5000],
+        run: async () => {
+            // Oops: the face glances to one side with a blush and a wobbly smirk, holds, then goes back to Neutral. Skipped behind glasses.
+            if (glassesOn()) return;
+            const dir = Math.random() > 0.5 ? 1 : -1;
+            goFace('whoops', { side: dir < 0 ? 'left' : 'right', drift: [dir * 0.3, -0.1] });
+            await wait(BrainConfig.whoopsHoldMs);
+            goFace('neutral');
+            await wait(500);
+        }
+    },
     wink: {
         cooldown: 25000,
         when: awake,
@@ -561,6 +593,8 @@ function decideNextGesture() {
     const pool = poolFor(currentMood, timeOfDay);
     if ((currentMood === 'calm' || currentMood === 'bored') && weatherHot()) pool.push(['hot', BrainConfig.heatWeight]);
     if ((currentMood === 'calm' || currentMood === 'bored') && weatherCold()) pool.push(['cold', BrainConfig.coldWeight]);
+    if (currentMood === 'calm') pool.push(['whoops', BrainConfig.whoopsWeight]);
+    if (currentMood === 'calm' && workHours()) pool.push(['shades', BrainConfig.workShadesWeight]);
     return pickFrom(pool);
 }
 
@@ -703,6 +737,49 @@ window.orbiBrain = {
         nextGestureInSeconds: Math.max(0, Math.round((nextGestureTime - Date.now()) / 1000))
     })
 };
+// A message that arrives through the phone sequence can make Orbi put on the smart glasses afterwards, as if reading something important.
+// The chance is in BrainConfig. The hook wraps the receive function of the props once it exists.
+const sleepPlain = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function watchMessageEnd() {
+    const end = Date.now() + 60000;
+    await sleepPlain(1500);
+    while (phoneUp() && Date.now() < end) await sleepPlain(500);
+    const roll = Math.random();
+    if (roll >= BrainConfig.msgShadesChance) {
+        if (roll < BrainConfig.msgShadesChance + BrainConfig.whoopsAfterMsgChance && awake() && !glassesOn() && !brainPaused) {
+            await sleepPlain(1500);
+            await executeGesture('whoops');
+        }
+        return;
+    }
+    if (glassesOn() || !awake() || brainPaused) return;
+    if (Date.now() - (lastRunAt.shades || 0) < 60000) return;
+    await sleepPlain(1500);
+    messageShades = true;
+    try {
+        await executeGesture('shades');
+    } finally {
+        messageShades = false;
+    }
+}
+function hookMessages() {
+    const p = window.orbiProps;
+    if (!p || typeof p.receive !== 'function') return false;
+    if (Object.isFrozen(p)) {
+        console.warn('[Orbi Brain] props are frozen, the message glasses signal is off');
+        return true;
+    }
+    const original = p.receive;
+    p.receive = function () {
+        const result = original.apply(this, arguments);
+        watchMessageEnd();
+        return result;
+    };
+    return true;
+}
+const hookTimer = setInterval(() => {
+    if (hookMessages()) clearInterval(hookTimer);
+}, 1000);
 // Joy test mode: while it is on the brain is paused and each click raises the joy level one step. Clicks that come within joyTapWindowMs of each other keep raising it,
 // a longer pause starts again from the Happy level. After joyTapHoldMs without a click Orbi goes back to Neutral. Turn it on with orbiBrain.joyTest(true).
 let joyTestOn = false;

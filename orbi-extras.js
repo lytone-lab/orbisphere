@@ -12,6 +12,8 @@ const BLUSH_OPACITY = 0.6;
 const BLUSH_RGB = '255, 105, 135';
 // How strong the blush is when a face brings it on by itself (1 = as strong as the forced one). The light blush of Pity, Pleading, Wink and a low Happy.
 const AUTO_STRENGTH = 0.45;
+// Whoops: how strong the blush is as a share of the light auto blush (above 1 = stronger).
+const WHOOPS_BLUSH = 1.4;
 // Happy and Joy: the blush is full at a joy level below LOW and gone above HIGH.
 const JOY_BLUSH_LOW = 0.2;
 const JOY_BLUSH_HIGH = 0.6;
@@ -142,6 +144,8 @@ if (!features) {
         if (face === 'pity') {
             blush = 1;
             sweat = 1;
+        } else if (face === 'whoops') {
+            blush = WHOOPS_BLUSH;
         } else if (face === 'pleading' || face === 'winkLeft' || face === 'winkRight') {
             blush = 1;
         } else if (face === 'happy' || face === 'joy') {
