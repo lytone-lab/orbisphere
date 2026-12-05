@@ -1,4 +1,4 @@
-﻿# PROJECT ORBI — Desktop AI Companion
+# PROJECT ORBI — Desktop AI Companion
 
 ## 1. The Vision
 Project Orbi is a full-screen, procedurally generated, interactive digital character inspired by the Las Vegas Sphere. However, instead of a physical building, **the PC monitor is the display surface.** 
@@ -26,3 +26,7 @@ The ultimate goal is not just a visual render, but an **autonomous AI companion*
 1. Open terminal in the project folder.
 2. Run `python -m http.server 8000` (or `npx serve`).
 3. Open Chrome and navigate to `http://localhost:8000`.
+
+## Credits
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).

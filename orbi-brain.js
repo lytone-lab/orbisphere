@@ -32,7 +32,11 @@ const BrainConfig = {
     heatFromC: 30,
     heatToC: 40,
     heatHoldMs: 8000,
-    heatWeight: 4
+    heatWeight: 4,
+    coldFromC: 10,
+    coldToC: 0,
+    coldHoldMs: 8000,
+    coldWeight: 4
 };
 
 let currentMood = 'calm';
@@ -168,6 +172,17 @@ function heatLevelNow() {
     return Math.max(0, Math.min(1, (t - BrainConfig.heatFromC) / (BrainConfig.heatToC - BrainConfig.heatFromC)));
 }
 
+// The cold face: how cold it feels comes from the temperature. The two temperatures (just chilly = level 0, freezing = level 1) are in BrainConfig. Without a reading it uses the middle level.
+function weatherCold() {
+    return !!(window.orbiWeather && window.orbiWeather.isCold && window.orbiWeather.isCold());
+}
+function coldLevelNow() {
+    const raw = (window.orbiWeather && window.orbiWeather.temp) ? window.orbiWeather.temp() : null;
+    if (raw === null || raw === undefined) return 0.5;
+    const t = Number(raw);
+    if (!Number.isFinite(t)) return 0.5;
+    return Math.max(0, Math.min(1, (BrainConfig.coldFromC - t) / (BrainConfig.coldFromC - BrainConfig.coldToC)));
+}
 // Every gesture lives here. cooldown is the minimum time before it can be picked again. when says if it makes sense right now.
 // gap is the pause range after it. repeatOk lets it run twice in a row.
 const GESTURES = {
@@ -346,6 +361,22 @@ const GESTURES = {
             await wait(1500);
             goFace('hot', { level: level });
             await wait(BrainConfig.heatHoldMs);
+            goFace('neutral');
+            await wait(800);
+        }
+    },
+    cold: {
+        cooldown: 180000,
+        when: () => awake() && !!window.orbiCold && weatherCold(),
+        gap: [2500, 6000],
+        run: async () => {
+            // Too cold: the cold face starts a little below the wanted level, rises to the level the temperature asks for, holds, then goes back to Neutral. Skipped behind glasses.
+            if (glassesOn()) return;
+            const level = coldLevelNow();
+            goFace('cold', { level: Math.max(0, level - 0.35) });
+            await wait(1500);
+            goFace('cold', { level: level });
+            await wait(BrainConfig.coldHoldMs);
             goFace('neutral');
             await wait(800);
         }
@@ -529,6 +560,7 @@ function decideNextGesture() {
     }
     const pool = poolFor(currentMood, timeOfDay);
     if ((currentMood === 'calm' || currentMood === 'bored') && weatherHot()) pool.push(['hot', BrainConfig.heatWeight]);
+    if ((currentMood === 'calm' || currentMood === 'bored') && weatherCold()) pool.push(['cold', BrainConfig.coldWeight]);
     return pickFrom(pool);
 }
 

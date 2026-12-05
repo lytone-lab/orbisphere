@@ -4,6 +4,8 @@
 // Test from the DevTools console: orbiWeather.set(35) fakes a temperature, orbiWeather.set(null) goes back to the real one, orbiWeather.temp() shows it, orbiWeather.refresh() asks again.
 // HOT_AT_C is the temperature (in Celsius) that counts as hot. REFRESH_MINUTES is how often it asks. PLACE_DECIMALS rounds the place before it is sent (2 is about one kilometre).
 const HOT_AT_C = 30;
+// The temperature (in Celsius) at or below which it counts as a cold day, for the shiver face.
+const COLD_AT_C = 10;
 const REFRESH_MINUTES = 30;
 const PLACE_DECIMALS = 2;
 
@@ -58,6 +60,11 @@ function isHot() {
     return t !== null && t >= HOT_AT_C;
 }
 
+function isCold() {
+    const t = currentTemp();
+    return t !== null && t <= COLD_AT_C;
+}
+
 function setFake(value) {
     if (value === null || value === undefined) fakeTemp = null;
     else if (Number.isFinite(Number(value))) fakeTemp = Number(value);
@@ -67,6 +74,7 @@ function setFake(value) {
 
 window.orbiWeather = Object.freeze({
     isHot: isHot,
+    isCold: isCold,
     temp: currentTemp,
     refresh: refresh,
     set: setFake

@@ -2441,6 +2441,116 @@ window.addEventListener('keydown', (event) => {
     else setExpression('hot', { level: heatKeyStep * 0.25 });
 });
 
+// ==========================================================
+// FACE TINT AND COLD FACE
+// The face gradient is redrawn as a smooth blend toward red while the heat level is up, and toward blue while the cold level is up. The face, the lid masks and the cheeks share the one texture, so they all follow.
+// COLD FACE: one cold level from 0 to 1 (eased) drives it. Narrow tense eyes, small pupils, worried brows, a small tight mouth that chatters, and the whole face shivers in short bursts. It never blinks.
+// Call it with the name cold and the option level. Console: orbiCold.set(0.8). Key R steps through the levels and then Neutral.
+// HEAT_TINT and COLD_TINT are how far the colour goes at full level (1 = all the way). COLD_EASE_SPEED is how fast the face follows a change of level.
+// COLD_LID_LOW and COLD_LID_HIGH are the lid closure at level 0 and at level 1. COLD_PUPIL is the pupil size. COLD_MOUTH_* shape the mouth (positive curve = a frown).
+// COLD_SHAKE is how far the face trembles, COLD_SHAKE_SPEED how fast, COLD_BURST_SPEED how often the shivers come in bursts. COLD_CHATTER is how much the mouth chatters and COLD_CHATTER_SPEED how fast.
+// ==========================================================
+const HEAT_TINT = 0.8;
+const COLD_TINT = 0.85;
+const COLD_EASE_SPEED = 2.2;
+const COLD_LID_LOW = 0.2;
+const COLD_LID_HIGH = 0.4;
+const COLD_PUPIL = 0.9;
+const COLD_MOUTH_LEN = 0.8;
+const COLD_MOUTH_CURVE = 0.25;
+const COLD_MOUTH_THICK = 0.16;
+const COLD_SHAKE = 0.06;
+const COLD_SHAKE_SPEED = 45;
+const COLD_BURST_SPEED = 1.7;
+const COLD_CHATTER = 0.4;
+const COLD_CHATTER_SPEED = 30;
+const FACE_BASE_STOPS = [[255, 215, 0], [255, 165, 0], [204, 85, 0], [51, 17, 0]];
+const HEAT_TINT_STOPS = [[255, 60, 40], [230, 45, 20], [170, 25, 8], [60, 8, 4]];
+const COLD_TINT_STOPS = [[175, 225, 255], [95, 165, 235], [40, 95, 185], [8, 22, 50]];
+const FACE_STOP_AT = [0, 0.4, 0.8, 1];
+
+let coldCur = 0;
+let coldLevelSet = 0.5;
+let coldShakeX = 0;
+let coldShakeY = 0;
+const faceGlowCanvas = faceMaterial.map.image;
+let faceTintSig = '';
+
+// Redraws the shared face gradient when the red or blue share changes. Runs every frame but only paints while the tint is moving.
+function updateFaceTint() {
+    const h = THREE.MathUtils.clamp(heatCur, 0, 1) * HEAT_TINT;
+    const c = THREE.MathUtils.clamp(coldCur, 0, 1) * COLD_TINT;
+    const sig = Math.round(h * 300) + ',' + Math.round(c * 300);
+    if (sig === faceTintSig) return;
+    faceTintSig = sig;
+    const ctx = faceGlowCanvas.getContext('2d');
+    const g = ctx.createRadialGradient(512, 512, 50, 512, 512, 800);
+    for (let i = 0; i < 4; i += 1) {
+        const col = [0, 1, 2].map((k) => {
+            let v = FACE_BASE_STOPS[i][k];
+            v = v + (HEAT_TINT_STOPS[i][k] - v) * h;
+            v = v + (COLD_TINT_STOPS[i][k] - v) * c;
+            return Math.round(v);
+        });
+        g.addColorStop(FACE_STOP_AT[i], 'rgb(' + col.join(',') + ')');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1024, 1024);
+    faceMaterial.map.needsUpdate = true;
+}
+
+const coldMouth = new THREE.Group();
+MOUTH_SHAPES.set(coldMouth, { len: COLD_MOUTH_LEN, curve: COLD_MOUTH_CURVE, angle: 0, hwTop: COLD_MOUTH_THICK / 2, hwBottom: COLD_MOUTH_THICK / 2, p: 1, x: 0, y: -0.05 });
+
+function makeColdRecipe(level) {
+    const L = THREE.MathUtils.clamp(level, 0, 1);
+    const lid = THREE.MathUtils.lerp(COLD_LID_LOW, COLD_LID_HIGH, L);
+    return {
+        lens: 1, happyEyes: false, pupilY: 0, browY: 0.05, browRot: -(0.15 + 0.2 * L), showHighlights: false,
+        mouth: coldMouth, noBlink: true, noMouseTrack: true, glanceScale: 0, pupilScale: COLD_PUPIL, coldLevel: 0.1 + 0.9 * L,
+        left: { lidClosure: lid, pupilX: 0 },
+        right: { lidClosure: lid, pupilX: 0 }
+    };
+}
+EXPRESSIONS.cold = makeColdRecipe(0.5);
+
+// Sets the level of the cold face (when options carry one) and rebuilds its numbers.
+function applyColdLevel(opts) {
+    if (opts && opts.level !== undefined) coldLevelSet = THREE.MathUtils.clamp(Number(opts.level) || 0, 0, 1);
+    const r = makeColdRecipe(coldLevelSet);
+    Object.keys(r).forEach((k) => { EXPRESSIONS.cold[k] = r[k]; });
+}
+
+// Runs every frame: eases the cold level, shivers the whole face in bursts, and chatters the mouth.
+function updateCold(time, delta) {
+    const goal = currentTarget.coldLevel || 0;
+    coldCur = THREE.MathUtils.damp(coldCur, goal, COLD_EASE_SPEED, delta);
+    if (Math.abs(coldCur - goal) < 0.0005) coldCur = goal;
+    coldShakeX = 0;
+    coldShakeY = 0;
+    if (coldCur < 0.01) return;
+    const burst = 0.65 + 0.35 * Math.sin(time * COLD_BURST_SPEED);
+    const amp = COLD_SHAKE * coldCur * burst;
+    coldShakeX = amp * (Math.sin(time * COLD_SHAKE_SPEED) + 0.5 * Math.sin(time * COLD_SHAKE_SPEED * 1.7 + 1.3));
+    coldShakeY = amp * 0.35 * Math.sin(time * COLD_SHAKE_SPEED * 1.3 + 0.6);
+    mouthFx.qx *= 1 + COLD_CHATTER * 0.5 * coldCur * Math.sin(time * COLD_CHATTER_SPEED);
+    mouthFx.qy *= 1 + COLD_CHATTER * coldCur * Math.sin(time * COLD_CHATTER_SPEED * 1.1);
+}
+
+window.orbiCold = Object.freeze({
+    set: (level, opts) => setExpression('cold', Object.assign({}, opts || {}, { level: level })),
+    level: () => coldCur,
+    isOn: () => currentExpressionName === 'cold'
+});
+// Key R steps through the levels 0, 0.25, 0.5, 0.75, 1 and then Neutral.
+let coldKeyStep = -1;
+window.addEventListener('keydown', (event) => {
+    if (event.key !== 'r' && event.key !== 'R') return;
+    coldKeyStep = (coldKeyStep + 1) % 6;
+    if (coldKeyStep === 5) setExpression('neutral');
+    else setExpression('cold', { level: coldKeyStep * 0.25 });
+});
+
 // Curious is the name used by the keys and the AI. It turns into the left or right version here, where the side is the eye that narrows.
 function resolveCurious(name, opts) {
     if (name !== 'curious') return name;
@@ -2699,6 +2809,7 @@ function setExpression(name, opts) {
     if (name === 'joy') applyJoyLevel(opts);
     if (name === 'happy' || name === 'excited' || name === 'joy') prepareJoyLook(name, opts);
     if (name === 'hot') applyHeatLevel(opts);
+    if (name === 'cold') applyColdLevel(opts);
     if (!EXPRESSIONS[name]) return;
     nextDrift = (opts && opts.drift) ? opts.drift : null;
     if (sequenceInternal || name === currentExpressionName || !(wantArrivalBlink(name, opts) || (TRANSITION_BLINK_ENABLED && needsMaskedSwap(currentTarget, EXPRESSIONS[name])))) {
@@ -3192,6 +3303,7 @@ function animate() {
     eyeSpreadCur = joyCur * EXCITED_EYE_SPREAD;
     sparkSizeCur = 1 + joyCur * (EXCITED_SPARK_SIZE - 1);
     updateHeat(time, delta);
+    updateCold(time, delta);
 
     // Move the complete visual composition; its gradient and face share one transform.
     screenMotionController.update(delta);
@@ -3286,8 +3398,8 @@ function animate() {
     const blinkProgress = updateBlink();
     arrivalBrowHold = THREE.MathUtils.damp(arrivalBrowHold, arrivalDipOn ? (1 - ARRIVAL_BROW_FOLLOW) : 0, ARRIVAL_BROW_HOLD_SPEED, delta);
     // Arrival dip: the whole face sinks as the eyes close and rises as they open. Only faces with arrivalDip use it.
-    facialFeaturesGroup.position.x = driftState.x + heatSwayX;
-    facialFeaturesGroup.position.y = driftState.y - heatSagY + (arrivalDipOn ? -ARRIVAL_DIP_DISTANCE * applyBlinkEasing(blinkProgress, 'smootherstep') : 0);
+    facialFeaturesGroup.position.x = driftState.x + heatSwayX + coldShakeX;
+    facialFeaturesGroup.position.y = driftState.y - heatSagY + coldShakeY + (arrivalDipOn ? -ARRIVAL_DIP_DISTANCE * applyBlinkEasing(blinkProgress, 'smootherstep') : 0);
 
     eyeData.forEach((data, index) => {
         const side = index === 0 ? 'left' : 'right';
@@ -3407,6 +3519,7 @@ function animate() {
         zMesh.visible = zMat.opacity > 0.01;
     }
     faceMaterial.color.setScalar(glowCurrent);
+    updateFaceTint();
     happyYellowMat.color.copy(faceMaterial.color);
     upperLidMaterial.color.setScalar(glowCurrent);
     blueMat.color.copy(SCLERA_BASE_COLOR).multiplyScalar(Math.min(glowCurrent, 1));
@@ -3472,6 +3585,7 @@ import('./orbi-props.js').catch((e) => console.error('[Orbi] props failed to loa
 import('./orbi-extras.js').catch((e) => console.error('[Orbi] extras failed to load:', e));
 // The temperature for the hot-day rule of the shades gesture (Open-Meteo, no key). A separate file.
 import('./orbi-weather.js').catch((e) => console.error('[Orbi] weather failed to load:', e));
+import('./orbi-snow.js').catch((e) => console.error('[Orbi] snow failed to load:', e));
 
 // Hooks added for the brain (Patch B1). orbiState says which face is showing and whether a sequence or a face change is under way.
 // orbiGlance nudges both pupils by x and y (-1 to 1, x right, y up) on top of the face own look, and clear puts them back. Any face change also clears it.
