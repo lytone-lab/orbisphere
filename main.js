@@ -3658,6 +3658,7 @@ import('./orbi-extras.js').catch((e) => console.error('[Orbi] extras failed to l
 // The temperature for the hot-day rule of the shades gesture (Open-Meteo, no key). A separate file.
 import('./orbi-weather.js').catch((e) => console.error('[Orbi] weather failed to load:', e));
 import('./orbi-snow.js').catch((e) => console.error('[Orbi] snow failed to load:', e));
+import('./orbi-burst.js').catch((e) => console.error('[Orbi] burst failed to load:', e));
 
 // Hooks added for the brain (Patch B1). orbiState says which face is showing and whether a sequence or a face change is under way.
 // orbiGlance nudges both pupils by x and y (-1 to 1, x right, y up) on top of the face own look, and clear puts them back. Any face change also clears it.

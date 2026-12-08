@@ -44,7 +44,9 @@ const BrainConfig = {
     msgShadesChance: 0.3,
     whoopsHoldMs: 3000,
     whoopsAfterMsgChance: 0.25,
-    whoopsWeight: 2
+    whoopsWeight: 2,
+    burstChance: 0.35,
+    burstCooldownMs: 120000
 };
 
 let currentMood = 'calm';
@@ -201,6 +203,13 @@ function coldLevelNow() {
     if (!Number.isFinite(t)) return 0.5;
     return Math.max(0, Math.min(1, (BrainConfig.coldFromC - t) / (BrainConfig.coldFromC - BrainConfig.coldToC)));
 }
+// Plays the emoji wall and waits until it has finished. A click cancels the wall by itself, and the wait is cancelled with the gesture.
+async function burstAndWait() {
+    lastRunAt.burst = Date.now();
+    window.orbiBurst.play();
+    await wait(1500);
+    while (window.orbiBurst.isOn()) await wait(300);
+}
 // Every gesture lives here. cooldown is the minimum time before it can be picked again. when says if it makes sense right now.
 // gap is the pause range after it. repeatOk lets it run twice in a row.
 const GESTURES = {
@@ -300,6 +309,7 @@ const GESTURES = {
                 await wait(BrainConfig.joyStepMs);
             }
             await wait(BrainConfig.joyHoldMs);
+            if (stop >= 1 && window.orbiBurst && !glassesOn() && Date.now() - (lastRunAt.burst || 0) > BrainConfig.burstCooldownMs && Math.random() < BrainConfig.burstChance) await burstAndWait();
             goFace('neutral');
             await wait(500);
         }
@@ -409,6 +419,18 @@ const GESTURES = {
             const dir = Math.random() > 0.5 ? 1 : -1;
             goFace('whoops', { side: dir < 0 ? 'left' : 'right', drift: [dir * 0.3, -0.1] });
             await wait(BrainConfig.whoopsHoldMs);
+            goFace('neutral');
+            await wait(500);
+        }
+    },
+    burst: {
+        cooldown: 120000,
+        when: () => awake() && !!window.orbiBurst,
+        gap: [3000, 7000],
+        run: async () => {
+            // Test handle: the emoji wall on its own. Skipped behind glasses.
+            if (glassesOn()) return;
+            await burstAndWait();
             goFace('neutral');
             await wait(500);
         }
